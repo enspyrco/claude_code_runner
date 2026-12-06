@@ -12,14 +12,13 @@ import 'claude_model.dart';
 import 'run_result.dart';
 
 /// Starts a process; [Process.start] unless a test passes another.
-typedef ProcessStarter =
-    Future<Process> Function(
-      String executable,
-      List<String> arguments, {
-      String? workingDirectory,
-      Map<String, String>? environment,
-      bool includeParentEnvironment,
-    });
+typedef ProcessStarter = Future<Process> Function(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+  Map<String, String>? environment,
+  bool includeParentEnvironment,
+});
 
 /// What fixes a `claude` when it starts: how it signs in, its model, its
 /// system prompt (empty allowed) and the tools it offers, none by default.
@@ -128,7 +127,7 @@ final class ClaudeCodeLauncher {
   static List<String> arguments(
     ClaudeModel model,
     ClaudeCodeFlags flags, {
-    required String systemPromptFile,
+    required File systemPromptFile,
   }) => [
     '-p',
     '--tools',
@@ -156,7 +155,7 @@ final class ClaudeCodeLauncher {
     '--model',
     model.value,
     '--system-prompt-file',
-    systemPromptFile,
+    systemPromptFile.path,
   ];
 }
 
@@ -301,8 +300,10 @@ sealed class HeldClaude {
       );
     }
     // A proposal of tools ends with `claude` killed, as it must be.
-    final answered = result is Answered || result is ToolsProposed;
-    if (!answered || (exitCode != 0 && result is! ToolsProposed)) {
+    // So does a refusal: the seat said no, and claude was ended.
+    final endedOnPurpose = result is ToolsProposed || result is Refused;
+    if (!(result is Answered || endedOnPurpose) ||
+        (exitCode != 0 && !endedOnPurpose)) {
       say('claude code exited $exitCode: ${_clip(claude.stderr)}');
     }
     return (
@@ -352,6 +353,8 @@ final class WaitingClaude extends HeldClaude {
     } on FileSystemException catch (e) {
       return NotStarted('claude code could not be set up: ${e.message}');
     }
+    var startedClaude = false;
+    var cleanedUp = false;
     try {
       final home = await Directory('${scratch.path}/home').create();
       final config = await Directory('${scratch.path}/config').create();
@@ -364,7 +367,7 @@ final class WaitingClaude extends HeldClaude {
         ClaudeCodeLauncher.arguments(
           setup.model,
           launcher.flags,
-          systemPromptFile: systemPromptFile.path,
+          systemPromptFile: systemPromptFile,
         ),
         workingDirectory: launcher.workingFolder.path,
         environment: {
@@ -391,6 +394,7 @@ final class WaitingClaude extends HeldClaude {
         },
         includeParentEnvironment: false,
       );
+      startedClaude = true;
       return Started(
         WaitingClaude._(
           _Claude(process, scratch, setup, launcher, rawOutput: rawOutput),
@@ -404,6 +408,7 @@ final class WaitingClaude extends HeldClaude {
           'claude code could not be set up: $message',
         _ => 'claude code did not start: $e',
       };
+      cleanedUp = true;
       try {
         await scratch.delete(recursive: true);
       } on FileSystemException catch (d) {
@@ -414,6 +419,16 @@ final class WaitingClaude extends HeldClaude {
         );
       }
       return NotStarted(why);
+    } finally {
+      // An Error from a starter is a bug that goes on up, but its folder,
+      // with the system prompt in it, does not stay behind.
+      if (!cleanedUp && !startedClaude) {
+        try {
+          await scratch.delete(recursive: true);
+        } on FileSystemException catch (d) {
+          launcher.log('folder ${scratch.path} left: ${d.message}');
+        }
+      }
     }
   }
 
@@ -535,22 +550,24 @@ final class _Conversation {
   Object? _startUsage;
   int? _output;
   int? _thinking;
-  StopReason? _stopReason;
+  ({StopReason reason, String wire})? _stopReason;
 
-  /// Runs for at most [deadline], stopping if [stop] completes first.
+  /// Runs for at most [deadline], stopping if [stop] completes, with a
+  /// value or an error, first.
   Future<RunResult> run(Duration deadline, {required Future<void> stop}) async {
-    unawaited(
-      stop.then((_) {
-        if (!_settled.isCompleted) {
-          _stop(FailureReason.stopped, 'the caller stopped the run');
-        }
-      }),
-    );
+    void stopped([Object? _]) {
+      if (!_settled.isCompleted) {
+        _stop(FailureReason.stopped, 'the caller stopped the run');
+      }
+    }
+
+    unawaited(stop.then(stopped, onError: stopped));
     try {
       return await _run().timeout(deadline);
     } on TimeoutException {
       claude.kill();
-      return DeadlineHit(deadline: deadline, asked: _asked);
+      // A proposal waiting only for the rate limits is a whole answer.
+      return _proposal ?? DeadlineHit(deadline: deadline, asked: _asked);
     } finally {
       _waiting?.cancel();
       claude.unlisten();
@@ -558,18 +575,29 @@ final class _Conversation {
   }
 
   Future<RunResult> _run() async {
-    // A run stopped during the check fails as stopped, not as the check
-    // that its killing made fail.
-    if (await _checkMcp() case final refused?) {
-      return _settled.isCompleted ? _settled.future : refused;
-    }
+    final refused = await _checkMcp();
+    // A run stopped during the check is settled already, and nothing more
+    // is written to it.
+    if (_settled.isCompleted) return _settled.future;
+    if (refused != null) return refused;
     claude.listen(
       _read,
-      ended: () => _proposal == null
-          ? _settle(
-              _failed(FailureReason.claudeCodeExited, 'claude code exited'),
-            )
-          : _endProposal(),
+      ended: () {
+        if (claude.askedToRunTool) {
+          _settle(
+            _failed(
+              FailureReason.askedToRunTool,
+              'claude code asked the runner to run a tool',
+            ),
+          );
+        } else if (_proposal == null) {
+          _settle(
+            _failed(FailureReason.claudeCodeExited, 'claude code exited'),
+          );
+        } else {
+          _endProposal();
+        }
+      },
     );
     _writeNext();
     return _settled.future;
@@ -656,6 +684,7 @@ final class _Conversation {
   /// Writes messages until one must be acknowledged first, or the last is
   /// written.
   void _writeNext() {
+    if (_settled.isCompleted) return;
     while (_next < messages.length) {
       final message = messages[_next];
       final last = _next == messages.length - 1;
@@ -674,9 +703,9 @@ final class _Conversation {
 
   void _read(String line) {
     if (_settled.isCompleted) return;
-    final event = ClaudeEvent.parse(line, model: model);
-    if (_proposal != null) return _readAfterProposal(event);
-    switch (event) {
+    // The walls that hold for the whole run come first, so no phase of it,
+    // the wait after a proposal included, can pass one by.
+    switch (ClaudeEvent.parse(line, model: model)) {
       case Initialised(:final tools) when !_same(tools.toSet(), offered):
         // The last wall: if the flags ever stop taking every built-in tool
         // away, or another tool slips in, no model turn runs.
@@ -697,10 +726,23 @@ final class _Conversation {
           FailureReason.compacted,
           'claude code summarised the conversation in place of its messages',
         );
+      case Unanswered(:final why):
+        claude.kill();
+        // A seat over its limit: Claude Code says so with a rejecting rate
+        // limit, then an error, without reaching the model.
+        if (_rateLimits case final limits?
+            when limits.status == RateLimitStatus.rejected) {
+          _settle(Refused(rateLimits: limits, why: 'claude: $why'));
+        } else {
+          _settle(_failed(FailureReason.claudeCodeError, 'claude: $why'));
+        }
       case Notice():
         break;
       case RateLimited(:final rateLimits):
         _rateLimits = rateLimits;
+        if (_proposal != null) _endProposal();
+      case final event when _proposal != null:
+        _readAfterProposal(event);
       case _ when claude.initTools == null:
         _stop(
           FailureReason.initUnsaid,
@@ -722,7 +764,8 @@ final class _Conversation {
         // the caller did not make. `shouldQuery` is undocumented, so every
         // run checks it held.
         _asked = true;
-        const why = 'claude code asked the model before every message was '
+        const why =
+            'claude code asked the model before every message was '
             'written';
         log('ALARM: $why');
         _stop(FailureReason.askedBeforeEveryMessage, why);
@@ -752,6 +795,12 @@ final class _Conversation {
             'answers that itself and may have asked the model again',
           );
         }
+        if (_calls.containsKey(index)) {
+          return _stop(
+            FailureReason.repeatedToolCall,
+            'a second tool call started in block $index',
+          );
+        }
         _calls[index] = _CallArriving(id, name, input);
       case ToolInputArriving(:final index, :final json):
         final arriving = _calls[index];
@@ -779,27 +828,15 @@ final class _Conversation {
             rateLimits: _rateLimits,
           ),
         );
-      case Unanswered(:final why):
-        claude.kill();
-        // A seat over its limit: Claude Code says so with a rejecting rate
-        // limit, then an error, without reaching the model.
-        if (_rateLimits case final limits?
-            when limits.status == RateLimitStatus.rejected) {
-          _settle(Refused(rateLimits: limits, why: 'claude: $why'));
-        } else {
-          _settle(_failed(FailureReason.claudeCodeError, 'claude: $why'));
-        }
     }
   }
 
   /// After a proposal, Claude Code waits for a permission it is never
-  /// given, so the next line should be the seat's rate limits and nothing
-  /// else of the model's: a new message means it asked the model again.
+  /// given, so nothing more of the model's should come: a new message
+  /// means it asked the model again. The rate limits, compaction and an
+  /// error are read before this, as for the whole run.
   void _readAfterProposal(ClaudeEvent event) {
     switch (event) {
-      case RateLimited(:final rateLimits):
-        _rateLimits = rateLimits;
-        _endProposal();
       case MessageStarted() ||
           TextArriving() ||
           ToolCallStarted() ||
@@ -818,6 +855,7 @@ final class _Conversation {
           Unreadable() ||
           Compacted() ||
           Notice() ||
+          RateLimited() ||
           AssistantSpoke() ||
           Other():
         break;
@@ -846,13 +884,13 @@ final class _Conversation {
   /// `claude` waits meanwhile for a permission that never comes, so it
   /// asks nothing more; any failure stops it at once.
   void _propose() {
-    if (_stopReason != StopReason.toolUse) {
+    if (_stopReason?.reason != StopReason.toolUse) {
       claude.kill();
       return _settle(
         _failed(
           FailureReason.toolsWithoutToolUse,
           'the model called tools but stopped for '
-          '${_stopReason?.name ?? 'no reason'}',
+          '${_stopReason?.wire ?? 'no reason'}',
         ),
       );
     }
@@ -943,13 +981,25 @@ final class _Claude {
     required this.rawOutput,
   }) : started = launcher.clock(),
        log = launcher.log {
+    // Malformed bytes become U+FFFD, so the line reads as unreadable rather
+    // than ending the stream with an error no one catches.
     process.stdout
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .listen(_route, onDone: _stdoutEnded);
-    process.stderr.transform(utf8.decoder).listen((text) {
-      if (_stderr.length < 64 << 10) _stderr.write(text);
-    }, onDone: _stderrDone.complete);
+        .listen(
+          _route,
+          onError: (Object e) => log('claude\'s stdout failed: $e'),
+          onDone: _stdoutEnded,
+        );
+    process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen(
+          (text) {
+            if (_stderr.length < 64 << 10) _stderr.write(text);
+          },
+          onError: (Object e) => log('claude\'s stderr failed: $e'),
+          onDone: _stderrDone.complete,
+        );
     // A write to a `claude` that has exited is its outcome to report, not a
     // failure of the runner's.
     unawaited(process.stdin.done.catchError((Object _) {}));
@@ -960,6 +1010,7 @@ final class _Claude {
   final Directory scratch;
   final ClaudeCodeSetup setup;
   final ClaudeCodeLauncher launcher;
+
   /// Where each line of its stdout is copied, when anywhere.
   final IOSink? rawOutput;
   final DateTime started;
@@ -971,6 +1022,15 @@ final class _Claude {
   /// The tools its init listed, once it has said: Claude Code sends init
   /// once, after the first user message, so a kept claude keeps it.
   List<String>? initTools;
+
+  /// Whether Claude Code asked the runner to run a tool, for which it was
+  /// ended.
+  var askedToRunTool = false;
+
+  /// Whether [finish] has run: after it, nothing is copied to [rawOutput],
+  /// which its owner may have closed, though a child left behind can still
+  /// write to the pipe.
+  var _finished = false;
 
   void Function(String line)? _onLine;
   void Function()? _onEnded;
@@ -998,7 +1058,7 @@ final class _Claude {
   /// A permission request is never answered: that is what keeps an offered
   /// tool from running and the model from being asked again.
   void _route(String line) {
-    rawOutput?.writeln(line);
+    if (!_finished) rawOutput?.writeln(line);
     final Object? json;
     try {
       json = decodeJsonRefusingDuplicateKeysAndUnsafeIntegers(line);
@@ -1029,6 +1089,19 @@ final class _Claude {
   }
 
   void _answerMcp(String requestId, Object? message) {
+    if (message case {'method': 'tools/call'}) {
+      // Claude Code asks this only once its permission is granted, which
+      // the runner never grants. Any answer would be a tool result the
+      // model could read and go on from, so there is none: claude is ended.
+      final name = switch (message) {
+        {'params': {'name': final Object? name}} => name,
+        _ => '?',
+      };
+      log('ALARM: claude code asked the runner to run $name; it did not');
+      askedToRunTool = true;
+      kill();
+      return;
+    }
     final result = switch (message) {
       {'method': 'initialize', 'params': {'protocolVersion': final String v}} =>
         {
@@ -1042,17 +1115,6 @@ final class _Claude {
           'tools': [
             for (final tool in setup.tools) tool.toJson().asUncheckedMap(),
           ],
-        };
-      }(),
-      {'method': 'tools/call', 'params': {'name': final Object? name}} => () {
-        // Claude Code asks this only once its permission is granted, which
-        // the runner never grants.
-        log('ALARM: claude code asked the runner to run $name; it did not');
-        return {
-          'content': [
-            {'type': 'text', 'text': 'not run: this runner never runs tools'},
-          ],
-          'isError': true,
         };
       }(),
       _ => <String, Object?>{},
@@ -1143,10 +1205,9 @@ final class _Claude {
       },
     );
     // A child `claude` left behind can hold its pipes open after it exits.
-    await Future.wait([
-      _stdoutDone.future,
-      _stderrDone.future,
-    ]).timeout(const Duration(seconds: 2), onTimeout: () => []);
+    await Future.wait([_stdoutDone.future, _stderrDone.future])
+        .timeout(const Duration(seconds: 2), onTimeout: () => []);
+    _finished = true;
     await scratch.delete(recursive: true);
     return exitCode;
   }

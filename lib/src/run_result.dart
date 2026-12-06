@@ -129,6 +129,11 @@ enum FailureReason {
     'the model called tools, and claude code asked the model again',
   ),
   toolNotOffered('the model called a tool that was not offered'),
+  repeatedToolCall('a second tool call started in the same block'),
+  askedToRunTool(
+    'claude code asked the runner to run a tool, which it is never allowed',
+    isAlarm: true,
+  ),
   inputForUnseenCall('input arrived for a tool call never seen to start'),
   toolsWithoutToolUse('the model called tools but stopped for another reason'),
   unreadableCallId('the model called a tool with an unreadable id'),

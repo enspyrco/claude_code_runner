@@ -1,13 +1,12 @@
 import 'dart:io';
 
 /// Runs a program to completion; [Process.run] unless a test passes another.
-typedef ProcessRunner =
-    Future<ProcessResult> Function(
-      String executable,
-      List<String> arguments, {
-      Map<String, String>? environment,
-      bool includeParentEnvironment,
-    });
+typedef ProcessRunner = Future<ProcessResult> Function(
+  String executable,
+  List<String> arguments, {
+  Map<String, String>? environment,
+  bool includeParentEnvironment,
+});
 
 /// A Claude Code version, `major.minor.patch`, as `claude --version`
 /// reports it.
@@ -19,11 +18,15 @@ final class ClaudeCodeVersion {
   static ClaudeCodeVersion? parse(String raw) {
     final m = _version.firstMatch(raw.trim());
     if (m == null) return null;
-    return ClaudeCodeVersion._(
-      int.parse(m.group(1)!),
-      int.parse(m.group(2)!),
-      int.parse(m.group(3)!),
-    );
+    // Null for a part too large for an int, as for any other non-version.
+    return switch ([for (var i = 1; i <= 3; i++) int.tryParse(m.group(i)!)]) {
+      [final major?, final minor?, final patch?] => ClaudeCodeVersion._(
+        major,
+        minor,
+        patch,
+      ),
+      _ => null,
+    };
   }
 
   static final _version = RegExp(r'^(\d+)\.(\d+)\.(\d+)\b');

@@ -122,8 +122,9 @@ sealed class ClaudeEvent {
       ToolInputArriving(index: index, json: json),
     {'type': 'message_delta'} => MessageDelta(
       stopReason: switch (event) {
-        {'delta': {'stop_reason': final String reason}} => StopReason.parse(
-          reason,
+        {'delta': {'stop_reason': final String reason}} => (
+          reason: StopReason.parse(reason),
+          wire: reason,
         ),
         _ => null,
       },
@@ -222,14 +223,16 @@ sealed class ClaudeEvent {
     _ => RateLimitWindowKind.unknown,
   };
 
-  /// A `resetsAt`, in seconds since the epoch, as a time.
+  /// A `resetsAt`, in seconds since the epoch, as a time; null when absent
+  /// or outside what a [DateTime] can hold.
   static DateTime? _time(Object? raw) => switch (raw) {
-    {'resetsAt': final int seconds} => DateTime.fromMillisecondsSinceEpoch(
-      seconds * 1000,
-      isUtc: true,
-    ),
+    {'resetsAt': final int seconds} when seconds.abs() <= _latestSeconds =>
+      DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true),
     _ => null,
   };
+
+  /// The furthest a [DateTime] reaches either side of the epoch, in seconds.
+  static const _latestSeconds = 8640000000000;
 
   /// What a result says the run spent, or null when it says nothing
   /// readable. The last of `usage.iterations` is the last model call, whose
@@ -325,15 +328,16 @@ final class ToolInputArriving extends ClaudeEvent {
   final String json;
 }
 
-/// The end of a model message: why it stopped, its tokens out, and those
-/// of them spent thinking, each when said.
+/// The end of a model message: why it stopped, as read and as Claude Code
+/// spelled it, its tokens out, and those of them spent thinking, each when
+/// said.
 final class MessageDelta extends ClaudeEvent {
   const MessageDelta({
     required this.stopReason,
     required this.output,
     required this.thinking,
   });
-  final StopReason? stopReason;
+  final ({StopReason reason, String wire})? stopReason;
   final int? output;
   final int? thinking;
 }

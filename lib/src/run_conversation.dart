@@ -25,11 +25,7 @@ Future<RunEnded> runConversation(
 }) async {
   final sink = rawOutput?.openWrite();
   try {
-    final started = await WaitingClaude.start(
-      setup,
-      launcher,
-      rawOutput: sink,
-    );
+    final started = await WaitingClaude.start(setup, launcher, rawOutput: sink);
     return switch (started) {
       Started(:final claude) => await claude.run(
         planted,

@@ -430,8 +430,8 @@ done
     );
     final waiting = switch (started) {
       Started(:final claude) => claude,
-      NotStarted(:final why) || NotStartedFolderLeft(:final why) =>
-        throw StateError('not started: $why'),
+      NotStarted(:final why) ||
+      NotStartedFolderLeft(:final why) => throw StateError('not started: $why'),
     };
     final reported = <String>[];
     final ended = await waiting.run(
