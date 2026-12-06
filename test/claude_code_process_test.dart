@@ -385,6 +385,32 @@ void main() {
     expect(ended.result, isA<ToolsProposed>());
   });
 
+  test('a proposal given at the deadline keeps the rate limits already '
+      'said', () async {
+    final (ended, _) = await fake.ask(
+      fake.script(
+        [
+          ...proposingOne.take(proposingOne.length - 1),
+          rateLimitEvent(fiveHour: 0.3, sevenDay: 0.2),
+          proposingOne.last,
+        ],
+        hang: true,
+        mcpTools: ['fetch_page'],
+      ),
+      tools: [fetch],
+      rateLimitWait: const Duration(seconds: 20),
+      deadline: const Duration(seconds: 2),
+    );
+    expect(
+      ended.result,
+      isA<ToolsProposed>().having(
+        (p) => p.rateLimits?.fiveHour?.utilisation,
+        'five-hour use',
+        0.3,
+      ),
+    );
+  });
+
   test('under 2.1.112 a proposal does not wait for rate limits', () async {
     final clock = Stopwatch()..start();
     final (ended, _) = await fake.ask(
@@ -1272,6 +1298,42 @@ void main() {
       ),
     );
     expect(folders.single.existsSync(), isFalse);
+  });
+
+  test('a claude whose setup fails after it started is ended, not left '
+      'running', () async {
+    final processes = <Process>[];
+    final started = await WaitingClaude.start(
+      setup(),
+      ClaudeCodeLauncher(
+        flags: ClaudeCodeFlags.everyFlag,
+        workingFolder: fake.work,
+        executable: fake.script([init([])], hang: true),
+        path: '/usr/bin:/bin',
+        start:
+            (
+              executable,
+              arguments, {
+              workingDirectory,
+              environment,
+              includeParentEnvironment = true,
+            }) async {
+              final process = await Process.start(
+                executable,
+                arguments,
+                workingDirectory: workingDirectory,
+                environment: environment,
+                includeParentEnvironment: includeParentEnvironment,
+              );
+              processes.add(process);
+              return process;
+            },
+        clock: () => throw const FileSystemException('no clock'),
+      ),
+    );
+    expect(started, isA<NotStarted>());
+    // It waits on stdin for ever unless it was killed.
+    expect(await soon(processes.single.exitCode), isNonZero);
   });
 
   test('says when a claude that did not start left its folder', () async {

@@ -181,7 +181,9 @@ final class Answered extends RunResult {
 /// Code asked to run them, was never answered, and was ended. [usage] has
 /// no context window, which Claude Code says only at a whole answer.
 /// [rateLimits] are null when Claude Code did not say them in the moment
-/// the run waits for them after the message.
+/// the run waits for them after the message, and always under
+/// [ClaudeCodeFlags.withoutSafeModeOrRestricted], where no wait is made:
+/// there null means not asked, not that the seat had none.
 final class ToolsProposed extends RunResult {
   const ToolsProposed({
     required this.text,

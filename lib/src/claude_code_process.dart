@@ -369,6 +369,7 @@ final class WaitingClaude extends HeldClaude {
     }
     var startedClaude = false;
     var cleanedUp = false;
+    Process? process;
     try {
       final home = await Directory('${scratch.path}/home').create();
       final config = await Directory('${scratch.path}/config').create();
@@ -376,7 +377,7 @@ final class WaitingClaude extends HeldClaude {
       // the box in `ps`, and Linux caps one at 128 KiB.
       final systemPromptFile = File('${scratch.path}/system-prompt');
       await systemPromptFile.writeAsString(setup.systemPrompt, flush: true);
-      final process = await launcher.start(
+      final started = process = await launcher.start(
         launcher.executable,
         ClaudeCodeLauncher.arguments(
           setup.model,
@@ -408,12 +409,15 @@ final class WaitingClaude extends HeldClaude {
         },
         includeParentEnvironment: false,
       );
-      startedClaude = true;
-      return Started(
-        WaitingClaude._(
-          _Claude(process, scratch, setup, launcher, rawOutput: rawOutput),
-        ),
+      final claude = _Claude(
+        started,
+        scratch,
+        setup,
+        launcher,
+        rawOutput: rawOutput,
       );
+      startedClaude = true;
+      return Started(WaitingClaude._(claude));
     } on Exception catch (e) {
       final why = switch (e) {
         ProcessException(:final message) =>
@@ -434,6 +438,8 @@ final class WaitingClaude extends HeldClaude {
       }
       return NotStarted(why);
     } finally {
+      // A process that is not handed back, with its token, is ended.
+      if (!startedClaude) process?.kill(ProcessSignal.sigkill);
       // An Error from a starter is a bug that goes on up, but its folder,
       // with the system prompt in it, does not stay behind.
       if (!cleanedUp && !startedClaude) {
@@ -575,18 +581,26 @@ final class _Conversation {
       }
     }
 
-    unawaited(stop.then(stopped, onError: stopped));
+    // A subscription, so the caller's future, which may outlive the run,
+    // lets go of it once the run ends.
+    final stopping = stop.asStream().listen(stopped, onError: stopped);
     try {
       return await _run().timeout(deadline);
     } on TimeoutException {
-      claude.kill();
       // Settled here, so a check still running writes nothing after. A
-      // proposal waiting only for the rate limits is a whole answer.
-      _settle(_proposal ?? DeadlineHit(deadline: deadline, asked: _asked));
+      // proposal waiting only for the rate limits is a whole answer, ended
+      // the one way every proposal ends.
+      if (_proposal != null) {
+        _endProposal();
+      } else {
+        claude.kill();
+        _settle(DeadlineHit(deadline: deadline, asked: _asked));
+      }
       return _settled.future;
     } finally {
       _waiting?.cancel();
       claude.unlisten();
+      await stopping.cancel();
     }
   }
 
