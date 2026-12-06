@@ -8,7 +8,7 @@ final secret = 'sk-ant-oat01-${'x' * 95}';
 
 void main() {
   test('reads a setup token', () {
-    final c = Credential.parse(
+    final c = ClaudeCodeSignIn.parse(
       jsonEncode({'kind': 'claude-code-setup-token', 'token': secret}),
     );
     expect((c as ClaudeCodeSetupToken).token, secret);
@@ -32,7 +32,7 @@ void main() {
   ]) {
     test('refuses $name, never saying the secret', () {
       expect(
-        () => Credential.parse(raw),
+        () => ClaudeCodeSignIn.parse(raw),
         throwsA(
           isA<FormatException>().having(
             (e) => '$e',
@@ -50,10 +50,10 @@ void main() {
     File('${dir.path}/nick-claude-team').writeAsStringSync(
       jsonEncode({'kind': 'claude-code-setup-token', 'token': secret}),
     );
-    final loaded = await Credential.load(dir);
+    final loaded = await ClaudeCodeSignIn.load(dir);
     expect(loaded.keys.map((k) => k.name), ['nick-claude-team']);
 
     File('${dir.path}/Bad Name').writeAsStringSync('{}');
-    expect(() => Credential.load(dir), throwsA(isA<FormatException>()));
+    expect(() => ClaudeCodeSignIn.load(dir), throwsA(isA<FormatException>()));
   });
 }

@@ -5,12 +5,12 @@ import 'package:is_model_vocabulary/is_model_vocabulary.dart';
 
 /// A model sign-in's secret. Each kind is a way Claude Code can be signed
 /// in, so a new kind is a new case here, never a change to the caller.
-sealed class Credential {
-  const Credential();
+sealed class ClaudeCodeSignIn {
+  const ClaudeCodeSignIn();
 
   /// [raw], a sign-in's credential file, or a [FormatException] naming what
   /// is wrong with it but never its secret.
-  static Credential parse(String raw) {
+  static ClaudeCodeSignIn parse(String raw) {
     final Object? json;
     try {
       json = decodeJsonRefusingDuplicateKeysAndUnsafeIntegers(raw);
@@ -39,7 +39,7 @@ sealed class Credential {
 
 /// A Claude Code seat's long-lived token, as `claude setup-token` prints
 /// it. Claude Code reads it from `CLAUDE_CODE_OAUTH_TOKEN`.
-final class ClaudeCodeSetupToken extends Credential {
+final class ClaudeCodeSetupToken extends ClaudeCodeSignIn {
   const ClaudeCodeSetupToken._(this.token);
 
   /// [raw] as a setup token, or null unless it is 108 letters, digits, `-`

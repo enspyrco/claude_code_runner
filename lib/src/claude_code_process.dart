@@ -7,8 +7,8 @@ import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart';
 import 'package:checked_json/checked_json.dart';
 
-import 'claude_messages.dart';
-import 'credential.dart';
+import 'claude_message.dart';
+import 'claude_code_sign_in.dart';
 
 final class ClaudeCodeDriver {
   ClaudeCodeDriver._(
@@ -54,7 +54,7 @@ final class ClaudeCodeDriver {
   /// config and system prompt in, a new one in the system temp folder by
   /// default.
   static Future<ClaudeCodeDriver> start(
-    Map<ModelSignInName, Credential> signIns, {
+    Map<ModelSignInName, ClaudeCodeSignIn> signIns, {
     required UserId caller,
     required File socket,
     required ClaudeCodeFlags flags,
@@ -97,7 +97,7 @@ final class ClaudeCodeDriver {
     return driver;
   }
 
-  final Map<ModelSignInName, Credential> _signIns;
+  final Map<ModelSignInName, ClaudeCodeSignIn> _signIns;
 
   /// The `claude` executable, by path or by name on [_path].
   final String _claude;
@@ -352,7 +352,7 @@ final class ClaudeCodeDriver {
   /// not be deleted after.
   Future<_Claude> _startClaude(
     _SpareKey key,
-    Credential credential,
+    ClaudeCodeSignIn credential,
     List<OfferedTool> tools,
   ) async {
     final (_, model, systemPrompt, _) = key;
