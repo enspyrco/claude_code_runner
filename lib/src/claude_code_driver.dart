@@ -6,42 +6,10 @@ import 'dart:typed_data';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart';
 import 'package:checked_json/checked_json.dart';
-import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 
 import 'claude_messages.dart';
 import 'credential.dart';
 
-/// The Claude Code driver: a service on a Unix socket that asks the model by
-/// running `claude -p` once per call, signed in as the seat the call names,
-/// with every built-in tool switched off, for the airlock's user alone.
-///
-/// A caller connects, writes one call as JSON and closes its side:
-///
-///     {"signIn":"…","model":"…","systemPrompt":"…","request":"…"}
-///
-/// The driver answers one JSON line per message and closes: any number of
-/// `{"kind":"reported","progress":…}` while the reply streams, then one
-/// `{"kind":"finished","outcome":…}`, the `Outcome<ModelReply>`. Who is
-/// calling is read from the socket as the kernel reports it, never from the
-/// call. It runs as its own user, so a seat's token is readable by this
-/// process and no other.
-///
-/// One call is one model turn. Its `request` is read by [requestOf]: the
-/// tools offered and the turns so far. The tools are offered through an MCP
-/// server the driver answers itself, over `claude`'s own stdin and stdout,
-/// and never run: when the model calls them, Claude Code asks the driver's
-/// permission, is never answered, and is stopped once the model's message
-/// ends, which is returned as [ProposedToolCalls]. The turns are written to
-/// `claude`'s stdin as real messages ([messagesOf]), all but the last only
-/// appended, one at a time, so the model reads them exactly as given and in
-/// order.
-/// The `systemPrompt` goes to `--system-prompt-file` as its UTF-8 bytes,
-/// followed by a blank line and [aboutClaudeCode]; the command line is
-/// [arguments]. No turn names a model, so the model is
-/// only ever the one decided.
-///
-/// The logbook holds what was given to `claude -p`, not the exact wire to
-/// Anthropic: Claude Code adds context of its own.
 final class ClaudeCodeDriver {
   ClaudeCodeDriver._(
     this._signIns,
@@ -194,35 +162,7 @@ final class ClaudeCodeDriver {
   /// it.
   static const workingFolderPrefix = 'empty-folder-no-tool-can-reach-';
 
-  /// What the driver adds after the system prompt it is given: what is
-  /// true of a call carried by Claude Code, which no other route shares.
-  static const aboutClaudeCode =
-      'This call is carried by Claude Code, run with all of its own tools '
-      'turned off. The line saying you are a Claude agent built on '
-      "Anthropic's Claude Agent SDK comes from Claude Code. Its notes about "
-      'a working directory, shell and operating system describe the machine '
-      'Claude Code runs on, which you cannot use.';
-
   static void _silent(String _) {}
-
-  /// A whole trajectory rendered as text fits well inside this.
-  static const maxCall = 16 << 20;
-
-  static Future<ServerSocket> _bind(File socket) async {
-    final address = InternetAddress(
-      socket.path,
-      type: InternetAddressType.unix,
-    );
-    if (socket.existsSync()) {
-      try {
-        (await Socket.connect(address, 0)).destroy();
-        throw StateError('a service is already listening on ${socket.path}');
-      } on SocketException {
-        socket.deleteSync();
-      }
-    }
-    return ServerSocket.bind(address, 0);
-  }
 
   /// Stops listening and ends every spare and idle session, deleting its
   /// folder. A call still running ends its `claude` when it finishes.
@@ -236,91 +176,6 @@ final class ClaudeCodeDriver {
     await Future.wait([for (final claude in ending) claude.end(_log)]);
     await _work.delete(recursive: true);
   }
-
-  /// Carries out one call from [socket]. Nothing that goes wrong in it may
-  /// escape: the server drops this future, so an escaped error would end
-  /// the process and every other call with it.
-  Future<void> _serve(Socket socket) async {
-    // A write to a caller that has gone fails here, not in `add`.
-    final callerGone = Completer<void>();
-    unawaited(
-      socket.done.then(
-        (_) {},
-        onError: (Object _) {
-          if (!callerGone.isCompleted) callerGone.complete();
-        },
-      ),
-    );
-    try {
-      switch (_socketUserCheck.decide(socket)) {
-        case Allowed():
-          break;
-        case final refused && (NotAllowed() || Unread()):
-          _log('refused a peer: $refused');
-          socket.destroy();
-          return;
-      }
-      final bytes = BytesBuilder(copy: false);
-      var tooLarge = false;
-      await for (final chunk in socket) {
-        if (bytes.length + chunk.length > maxCall) {
-          tooLarge = true;
-          break;
-        }
-        bytes.add(chunk);
-      }
-      if (tooLarge) {
-        _write(socket, const Finished(NothingRan('call too large')));
-        await socket.close();
-        return;
-      }
-      final ModelCall call;
-      try {
-        call = ModelCall.fromJson(
-          decodeJsonRefusingDuplicateKeysAndUnsafeIntegers(
-            utf8.decode(bytes.takeBytes(), allowMalformed: true),
-          ),
-        );
-      } on FormatException catch (e) {
-        _write(socket, Finished(NothingRan('not a call: ${e.message}')));
-        await socket.close();
-        return;
-      }
-      final outcome = await _ask(
-        call.signIn,
-        call.model,
-        call.systemPrompt,
-        call.request,
-        report: (piece) => _write(socket, Reported(piece)),
-        callerGone: callerGone.future,
-      );
-      _write(socket, Finished(outcome));
-      await socket.close();
-    } on SocketException {
-      socket.destroy();
-    } on Object catch (e) {
-      final why = 'the driver failed: ${_clip('$e')}';
-      _log('ALARM: $why');
-      try {
-        _write(
-          socket,
-          Finished(StoppedPartway<ModelReply>(why: why, done: null)),
-        );
-        await socket.close();
-      } on Object {
-        socket.destroy();
-      }
-    }
-  }
-
-  static void _write(
-    Socket socket,
-    ProgramMessage<ReplyArriving, ModelReply> message,
-  ) => socket.add(
-    utf8.encode(
-      '${jsonEncode(encodeProgramMessage(message, (p) => p.toJson(), (r) => r.toJson()))}\n',
-    ),
-  );
 
   /// Every flag but the MCP server's is there to take something away.
   /// `--tools ""` offers the model no built-in tool; `--restricted` removes
@@ -486,105 +341,6 @@ final class ClaudeCodeDriver {
     return outcome;
   }
 
-  /// A turn as the text a session compares it by.
-  static String _turnKey(ModelTurn turn) => jsonEncode(turn.toJson());
-
-  /// The idle session [turns] continue, taken from the idle ones, with the
-  /// index of the first turn it has not seen; null when none does. A
-  /// session continues only a call for its [key] whose turns begin with
-  /// exactly the turns it holds, its reply among them, and go on with
-  /// nothing but turns the person said. Sessions past their lifetime, or
-  /// that exited, are ended on the way.
-  (_Claude, int)? _continuable(
-    _SpareKey key,
-    List<ModelTurn> turns,
-    List<String> keys,
-  ) {
-    final now = _clock();
-    for (final session in [..._idle]) {
-      final stale = !now.isBefore(session.idleSince.add(_sessionLifetime));
-      if (session.hasExited || stale) {
-        _idle.remove(session);
-        final why = session.hasExited ? _KeptEnded.exited : _KeptEnded.lifetime;
-        unawaited(_endKept(session, _KeptAs.session, why));
-      }
-    }
-    for (final session in _idle.reversed) {
-      final held = session.turns;
-      if (session.key != key || !_begins(keys, held)) continue;
-      if (held.length == keys.length) continue;
-      if (turns.skip(held.length).any((turn) => turn is! UserSaid)) continue;
-      _idle.remove(session);
-      session.cancelExpiry();
-      return (session, held.length);
-    }
-    return null;
-  }
-
-  /// The waiting spare for [key] if it can still be used, taking it from
-  /// the waiting ones; null when there is none to use.
-  _Claude? _takeSpare(_SpareKey key) {
-    final spare = _waiting.remove(key);
-    if (spare == null) return null;
-    final stale = !_clock().isBefore(spare.started.add(_spareLifetime));
-    if (!spare.hasExited && !stale) return spare..cancelExpiry();
-    final why = spare.hasExited ? _KeptEnded.exited : _KeptEnded.lifetime;
-    unawaited(_endKept(spare, _KeptAs.spare, why));
-    return null;
-  }
-
-  /// Whether [keys] begins with exactly [held].
-  static bool _begins(List<String> keys, List<String> held) {
-    if (keys.length < held.length) return false;
-    for (var i = 0; i < held.length; i++) {
-      if (keys[i] != held[i]) return false;
-    }
-    return true;
-  }
-
-  /// Starts a spare for [key] and leaves it waiting, ending the one it
-  /// replaces and the least recently used beyond [_spares].
-  Future<void> _keepSpare(
-    _SpareKey key,
-    Credential credential,
-    List<OfferedTool> tools,
-  ) async {
-    final (signIn, model, _, _) = key;
-    final _Claude spare;
-    try {
-      spare = await _startClaude(key, credential, tools);
-    } on ProcessException catch (e) {
-      _log('$signIn $model: no spare: claude code did not start: ${e.message}');
-      return;
-    } on FileSystemException catch (e) {
-      _log(
-        '$signIn $model: no spare: claude code could not be set up: '
-        '${e.message}',
-      );
-      return;
-    } on _CallFolderLeft catch (e) {
-      _log('$signIn $model: no spare: ${e.why}');
-      return;
-    }
-    if (_closed) return spare.end(_log);
-    final replaced = _waiting.remove(key);
-    _waiting[key] = spare;
-    spare.expireAfter(_spareLifetime, () {
-      if (_waiting[key] != spare) return;
-      _waiting.remove(key);
-      unawaited(_endKept(spare, _KeptAs.spare, _KeptEnded.lifetime));
-    });
-    final ending = [
-      if (replaced != null)
-        _endKept(replaced, _KeptAs.spare, _KeptEnded.replaced),
-    ];
-    while (_waiting.length > _spares) {
-      final oldest = _waiting.remove(_waiting.keys.first)!;
-      ending.add(_endKept(oldest, _KeptAs.spare, _KeptEnded.tooMany));
-    }
-    await Future.wait(ending);
-  }
-
   /// Starts `claude` for [key]'s model and system prompt, signed in with
   /// [credential], offering [tools], waiting for messages on stdin.
   ///
@@ -684,35 +440,6 @@ final class ClaudeCodeDriver {
 
   static String _clip(String s) =>
       s.length <= 2000 ? s : '${s.substring(0, 2000)}…';
-
-  /// Ends [kept], which no call has taken, and logs why and how long it
-  /// waited.
-  Future<void> _endKept(_Claude kept, _KeptAs keptAs, _KeptEnded why) {
-    final (signIn, model, _, _) = kept.key;
-    final waited = _clock().difference(kept.idleSince);
-    final minutes = waited.inMinutes;
-    final seconds = waited.inSeconds % 60;
-    _log(
-      '$signIn $model: ended a kept ${keptAs.name} that waited '
-      '$minutes min $seconds s: ${why.reason}',
-    );
-    return kept.end(_log);
-  }
-}
-
-/// What a `claude` was kept as.
-enum _KeptAs { session, spare }
-
-/// Why a kept `claude` was ended before a call took it.
-enum _KeptEnded {
-  lifetime('it reached its lifetime'),
-  exited('claude code had exited'),
-  tooMany('more were kept than allowed'),
-  replaced('a new spare replaced it');
-
-  const _KeptEnded(this.reason);
-
-  final String reason;
 }
 
 /// Which spares and sessions a call can use: they share its sign-in, model,

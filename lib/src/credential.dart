@@ -35,28 +35,6 @@ sealed class Credential {
       _ => throw const FormatException('credential names no kind'),
     };
   }
-
-  /// Every file in [directory], each a credential named for its model
-  /// sign-in: what systemd's LoadCredential leaves in
-  /// `$CREDENTIALS_DIRECTORY`.
-  static Future<Map<ModelSignInName, Credential>> load(
-    Directory directory,
-  ) async {
-    final loaded = <ModelSignInName, Credential>{};
-    await for (final file in directory.list()) {
-      if (file is! File) continue;
-      final name = file.uri.pathSegments.last;
-      final signIn =
-          ModelSignInName.parse(name) ??
-          (throw FormatException('not a model sign-in name', name));
-      try {
-        loaded[signIn] = parse(await file.readAsString());
-      } on FormatException catch (e) {
-        throw FormatException('$signIn: ${e.message}');
-      }
-    }
-    return loaded;
-  }
 }
 
 /// A Claude Code seat's long-lived token, as `claude setup-token` prints
