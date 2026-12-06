@@ -744,23 +744,49 @@ void main() {
     expect(log, isNot(anyElement(contains('ALARM'))));
   });
 
+  final callTool = jsonEncode({
+    'type': 'control_request',
+    'request_id': 'fake-2',
+    'request': {
+      'subtype': 'mcp_message',
+      'server_name': 'tools',
+      'message': {
+        'method': 'tools/call',
+        'jsonrpc': '2.0',
+        'id': 2,
+        'params': {'name': 'fetch_page', 'arguments': <String, Object?>{}},
+      },
+    },
+  });
+
+  test('a tool call while a proposal waits fails the run, though rate '
+      'limits were already on their way', () async {
+    final (ended, _) = await fake.ask(
+      fake.script(
+        [
+          ...proposingOne,
+          callTool,
+          rateLimitEvent(fiveHour: 0.1, sevenDay: 0.1),
+        ],
+        hang: true,
+        mcpTools: ['fetch_page'],
+      ),
+      tools: [fetch],
+      rateLimitWait: const Duration(seconds: 20),
+    );
+    expect(
+      ended.result,
+      isA<Failed>().having(
+        (f) => f.reason,
+        'reason',
+        FailureReason.askedToRunTool,
+      ),
+    );
+  });
+
   test('claude asking the runner to run a tool is never answered, and ends '
       'the run with an alarm', () async {
     final log = <String>[];
-    final callTool = jsonEncode({
-      'type': 'control_request',
-      'request_id': 'fake-2',
-      'request': {
-        'subtype': 'mcp_message',
-        'server_name': 'tools',
-        'message': {
-          'method': 'tools/call',
-          'jsonrpc': '2.0',
-          'id': 2,
-          'params': {'name': 'fetch_page', 'arguments': <String, Object?>{}},
-        },
-      },
-    });
     final (ended, _) = await fake.ask(
       fake.script(
         [

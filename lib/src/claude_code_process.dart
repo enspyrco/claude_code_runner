@@ -234,13 +234,19 @@ sealed class HeldClaude {
     _take();
     final claude = _claude;
     final say = log ?? claude.launcher.log;
-    if (claude.hasExited) {
+    if (claude.hasExited || claude.askedToRunTool) {
       return (
-        result: const Failed(
-          reason: FailureReason.heldClaudeExited,
-          why: 'a held claude had exited before it was run',
-          asked: false,
-        ),
+        result: claude.askedToRunTool
+            ? const Failed(
+                reason: FailureReason.askedToRunTool,
+                why: 'a held claude asked to run a tool before it was run',
+                asked: false,
+              )
+            : const Failed(
+                reason: FailureReason.heldClaudeExited,
+                why: 'a held claude had exited before it was run',
+                asked: false,
+              ),
         initTools: claude.initTools,
         folderLeft: await _finish(claude, say),
       );
@@ -582,22 +588,19 @@ final class _Conversation {
     if (refused != null) return refused;
     claude.listen(
       _read,
-      ended: () {
-        if (claude.askedToRunTool) {
-          _settle(
-            _failed(
-              FailureReason.askedToRunTool,
-              'claude code asked the runner to run a tool',
-            ),
-          );
-        } else if (_proposal == null) {
-          _settle(
-            _failed(FailureReason.claudeCodeExited, 'claude code exited'),
-          );
-        } else {
-          _endProposal();
-        }
-      },
+      ended: () => _proposal == null
+          ? _settle(
+              _failed(FailureReason.claudeCodeExited, 'claude code exited'),
+            )
+          : _endProposal(),
+      // Settled here, at the request, so no line still in the pipe can
+      // settle the run as a success first.
+      askedToRun: () => _settle(
+        _failed(
+          FailureReason.askedToRunTool,
+          'claude code asked the runner to run a tool',
+        ),
+      ),
     );
     _writeNext();
     return _settled.future;
@@ -1100,6 +1103,7 @@ final class _Claude {
       log('ALARM: claude code asked the runner to run $name; it did not');
       askedToRunTool = true;
       kill();
+      _onAskedToRun?.call();
       return;
     }
     final result = switch (message) {
@@ -1161,13 +1165,18 @@ final class _Claude {
   }
 
   /// Hands each line of its output to [onLine], those no run has read
-  /// first, and calls [ended] when its output ends.
+  /// first, calls [ended] when its output ends, and [askedToRun] the moment
+  /// Claude Code asks to run a tool, before any line still in the pipe:
+  /// at once if it already has.
   void listen(
     void Function(String line) onLine, {
     required void Function() ended,
+    required void Function() askedToRun,
   }) {
+    if (askedToRunTool) return askedToRun();
     _onLine = onLine;
     _onEnded = ended;
+    _onAskedToRun = askedToRun;
     final unread = [..._unread];
     _unread.clear();
     unread.forEach(onLine);
@@ -1177,7 +1186,10 @@ final class _Claude {
   void unlisten() {
     _onLine = null;
     _onEnded = null;
+    _onAskedToRun = null;
   }
+
+  void Function()? _onAskedToRun;
 
   /// Whether the runner has closed its stdin, after which nothing is
   /// written.
