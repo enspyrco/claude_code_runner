@@ -1,18 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:is_claude_code_driver/is_claude_code_driver.dart';
-import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
-import 'package:is_model_vocabulary/is_model_vocabulary.dart';
-import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
-import 'package:test/test.dart';
+import 'package:claude_code_runner/claude_code_runner.dart';
 
-final seat = ModelSignInName.parse('nick-claude-team')!;
-final haiku = ModelName.parse('claude-haiku-5-5')!;
+final haiku = ClaudeModel.parse('claude-haiku-5-5')!;
 final token = ClaudeCodeSetupToken.parse('sk-ant-oat01-${'a' * 95}')!;
-final me = UserId.parse(
-  int.parse((Process.runSync('id', ['-u']).stdout as String).trim()),
-)!;
 
 String init(List<String> tools) => jsonEncode({
   'type': 'system',
@@ -107,33 +100,34 @@ final ack = jsonEncode({
   'modelUsage': <String, Object?>{},
 });
 
-/// A folder holding the driver's socket and a stand-in for `claude` that
-/// writes down how it was started into [notes].
+/// A folder holding the working folder every `claude` runs in and a
+/// stand-in for `claude` that writes down how it was started into [notes].
 final class FakeClaude {
-  FakeClaude._(this.dir, this.notes);
+  FakeClaude._(this.dir, this.notes, this.work);
 
-  /// Under /tmp, not the system temp folder: a Unix socket's path is short
-  /// on macOS.
   static Future<FakeClaude> create() async {
-    final dir = await Directory('/tmp').createTemp('ccd');
-    return FakeClaude._(dir, await Directory('${dir.path}/notes').create());
+    final dir = await Directory.systemTemp.createTemp('ccr');
+    return FakeClaude._(
+      dir,
+      await Directory('${dir.path}/notes').create(),
+      await Directory('${dir.path}/work').create(),
+    );
   }
 
   final Directory dir;
   final Directory notes;
-
-  File get socket => File('${dir.path}/s');
+  final Directory work;
 
   Future<void> delete() => dir.delete(recursive: true);
 
   /// The shell both stand-ins begin with: like Claude Code, it asks the
-  /// driver's MCP server for its tools at once, and defines `control`,
+  /// runner's MCP server for its tools at once, and defines `control`,
   /// which answers a line of stdin that is not the message the model
   /// answers and says whether it did: `mcp_status` with [mcpTools], an
   /// appended user message with init (listing [initTools]) the first time
   /// and an acknowledgement ([onAppend] in its place when given, as a
   /// Claude Code that asked the model anyway), and anything else of the
-  /// driver's with nothing.
+  /// runner's with nothing.
   String _prelude(
     List<String> mcpTools,
     List<String> initTools, {
@@ -255,7 +249,7 @@ done
   }
 
   /// The messages the `claude` [pid] was written, each decoded, leaving
-  /// out the driver's dealings with its MCP server and its control
+  /// out the runner's dealings with its MCP server and its control
   /// requests.
   List<Map<String, Object?>> messagesTo(String pid) =>
       _messages(File('${notes.path}/messages.$pid'));
@@ -269,7 +263,7 @@ done
 
   String noted(String name) => File('${notes.path}/$name').readAsStringSync();
 
-  /// Every line `claude` read, each decoded: the driver's control messages
+  /// Every line `claude` read, each decoded: the runner's control messages
   /// and the messages of the conversation.
   List<Map<String, Object?>> get read => [
     for (final line in const LineSplitter().convert(noted('stdin')))
@@ -358,103 +352,69 @@ done
     }
   }
 
-  /// Starts the driver on [socket] with [claude] for [caller], the test's
-  /// own user by default.
-  Future<ClaudeCodeDriver> start(
+  /// A launcher for [claude], running every one in [work].
+  ClaudeCodeLauncher launcher(
     String claude, {
-    UserId? caller,
     ClaudeCodeFlags flags = ClaudeCodeFlags.everyFlag,
-    Duration limit = const Duration(seconds: 10),
-    int spares = 0,
-    Duration spareLifetime = const Duration(minutes: 30),
-    int liveSessions = 0,
-    Duration sessionLifetime = const Duration(minutes: 30),
-    DateTime Function() clock = DateTime.now,
-    Future<Directory> Function() createCallFolder =
-        ClaudeCodeDriver.newFolderInSystemTemp,
+    Future<Directory> Function() createProcessFolder =
+        ClaudeCodeLauncher.newFolderInSystemTemp,
     List<String>? log,
-    SocketUserReader? socketUserReader,
-  }) => ClaudeCodeDriver.start(
-    {seat: token},
-    caller: caller ?? me,
-    socket: socket,
+  }) => ClaudeCodeLauncher(
     flags: flags,
-    claude: claude,
+    workingFolder: work,
+    executable: claude,
     path: '/usr/bin:/bin',
-    limit: limit,
-    spares: spares,
-    spareLifetime: spareLifetime,
-    liveSessions: liveSessions,
-    sessionLifetime: sessionLifetime,
-    clock: clock,
-    createCallFolder: createCallFolder,
+    createProcessFolder: createProcessFolder,
     log: log?.add,
-    socketUserReader: socketUserReader,
   );
+
+  /// Starts [claude] and runs [planted] then [question] in it: how the run
+  /// ended, and the text reported on the way.
+  Future<(RunEnded, List<String>)> ask(
+    String claude, {
+    List<ClaudeMessage> planted = const [],
+    UserMessage? question,
+    String systemPrompt = 'You are Cam.',
+    List<OfferedTool> tools = const [],
+    Duration deadline = const Duration(seconds: 10),
+    List<String>? log,
+    ClaudeCodeFlags flags = ClaudeCodeFlags.everyFlag,
+  }) async {
+    final started = await WaitingClaude.start(
+      setup(systemPrompt: systemPrompt, tools: tools),
+      launcher(claude, log: log, flags: flags),
+    );
+    final waiting = switch (started) {
+      Started(:final claude) => claude,
+      NotStarted(:final why) || NotStartedFolderLeft(:final why) =>
+        throw StateError('not started: $why'),
+    };
+    final reported = <String>[];
+    final ended = await waiting.run(
+      planted,
+      question ?? UserMessage.text('hello'),
+      deadline: deadline,
+      onText: reported.add,
+    );
+    return (ended, reported);
+  }
 }
+
+/// A setup on the test token and Haiku.
+ClaudeCodeSetup setup({
+  String systemPrompt = 'You are Cam.',
+  List<OfferedTool> tools = const [],
+  ClaudeModel? model,
+}) => ClaudeCodeSetup(
+  signIn: token,
+  model: model ?? haiku,
+  systemPrompt: systemPrompt,
+  tools: tools,
+);
 
 /// Whether the process [pid] still runs.
 bool alive(String pid) => Process.runSync('kill', ['-0', pid]).exitCode == 0;
 
-/// Matches a log with a line saying a kept `claude`, [keptAs] `session` or
-/// `spare`, was ended for [reason], after any wait.
-Matcher loggedEndedKept(String keptAs, String reason) => anyElement(
-  matches(
-    RegExp(
-      '^${RegExp.escape('$seat $haiku: ended a kept $keptAs that waited ')}'
-      r'\d+ min \d+ s: '
-      '${RegExp.escape(reason)}\$',
-    ),
-  ),
-);
-
-/// One call to the driver at [socket] as the wire carries it: the outcome,
-/// and what was reported on the way.
-Future<(Outcome<ModelReply>, List<ReplyArriving>)> call(
-  File socket, {
-  ModelSignInName? signIn,
-  ModelName? model,
-  String systemPrompt = 'You are Cam.',
-  String request = '[{"role":"user","content":"hello"}]',
-}) async {
-  final reported = <ReplyArriving>[];
-  final lines = await rawCall(
-    socket,
-    jsonEncode(
-      ModelCall(
-        signIn: signIn ?? seat,
-        model: model ?? haiku,
-        systemPrompt: systemPrompt,
-        request: request,
-      ).toJson(),
-    ),
-  );
-  for (final line in const LineSplitter().convert(lines)) {
-    switch (decodeProgramMessage(
-      jsonDecode(line),
-      (json, _) => ReplyArriving.fromJson(json),
-      (json, _) => ModelReply.fromJson(json),
-    )) {
-      case Reported(:final progress):
-        reported.add(progress);
-      case Finished(:final outcome):
-        return (outcome, reported);
-    }
-  }
-  return (const NothingRan('no answer'), reported);
-}
-
-/// What the driver at [socket] answers [call] with, or '' when it hangs up.
-Future<String> rawCall(File socket, String call) async {
-  try {
-    final s = await Socket.connect(
-      InternetAddress(socket.path, type: InternetAddressType.unix),
-      0,
-    );
-    s.add(utf8.encode(call));
-    await s.close();
-    return await utf8.decoder.bind(s).join();
-  } on SocketException {
-    return '';
-  }
-}
+/// Waits for [future], or fails the test after five seconds.
+Future<T> soon<T>(Future<T> future) =>
+    future.timeout(const Duration(seconds: 5));

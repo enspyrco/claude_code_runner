@@ -1,7 +1,4 @@
-import 'dart:io';
-
 import 'package:checked_json/checked_json.dart';
-import 'package:is_model_vocabulary/is_model_vocabulary.dart';
 
 /// A model sign-in's secret. Each kind is a way Claude Code can be signed
 /// in, so a new kind is a new case here, never a change to the caller.
@@ -50,6 +47,13 @@ final class ClaudeCodeSetupToken extends ClaudeCodeSignIn {
   static final _token = RegExp(r'^[A-Za-z0-9_-]{108}$');
 
   final String token;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ClaudeCodeSetupToken && other.token == token;
+
+  @override
+  int get hashCode => token.hashCode;
 
   @override
   String toString() => 'a claude-code-setup-token';

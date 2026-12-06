@@ -1,7 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:is_claude_code_driver/is_claude_code_driver.dart';
+import 'package:claude_code_runner/claude_code_runner.dart';
 import 'package:test/test.dart';
 
 final secret = 'sk-ant-oat01-${'x' * 95}';
@@ -44,16 +43,9 @@ void main() {
     });
   }
 
-  test('loads one sign-in per file, named for it', () async {
-    final dir = await Directory.systemTemp.createTemp('ccd-cred');
-    addTearDown(() => dir.delete(recursive: true));
-    File('${dir.path}/nick-claude-team').writeAsStringSync(
-      jsonEncode({'kind': 'claude-code-setup-token', 'token': secret}),
-    );
-    final loaded = await ClaudeCodeSignIn.load(dir);
-    expect(loaded.keys.map((k) => k.name), ['nick-claude-team']);
-
-    File('${dir.path}/Bad Name').writeAsStringSync('{}');
-    expect(() => ClaudeCodeSignIn.load(dir), throwsA(isA<FormatException>()));
+  test('a setup token is equal to the same token only', () {
+    final a = ClaudeCodeSetupToken.parse(secret);
+    expect(a, ClaudeCodeSetupToken.parse(secret));
+    expect(a, isNot(ClaudeCodeSetupToken.parse('sk-ant-oat01-${'y' * 95}')));
   });
 }
