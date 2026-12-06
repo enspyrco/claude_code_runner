@@ -35,4 +35,5 @@ export 'src/claude_message.dart'
         UserMessage,
         longestToolName;
 export 'src/claude_model.dart';
+export 'src/run_conversation.dart';
 export 'src/run_result.dart';

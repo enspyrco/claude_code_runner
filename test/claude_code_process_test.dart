@@ -297,9 +297,10 @@ void main() {
     expect(ToolName.parse('web.fetch'), isNull);
   });
 
-  test('a reply that calls tools is a proposal, and claude is stopped at '
-      'the end of its message', () async {
+  test('a reply that calls tools is a proposal, and claude is stopped once '
+      'the rate limits that follow its message come', () async {
     final log = <String>[];
+    final clock = Stopwatch()..start();
     final (ended, reported) = await fake.ask(
       fake.script(
         [
@@ -308,15 +309,17 @@ void main() {
             ('toolu_1', 'mcp__tools__fetch_page', {'url': 'https://e.x/1'}),
             ('toolu_2', 'mcp__tools__fetch_page', {'url': 'https://e.x/2'}),
           ]),
-          // What Claude Code would go on to if it were not stopped.
-          delta('asked again'),
-          result('never'),
+          rateLimitEvent(fiveHour: 0.45, sevenDay: 0.08),
         ],
+        // As Claude Code waits for a permission it is never given.
+        hang: true,
         mcpTools: ['fetch_page'],
       ),
       tools: [fetch],
       log: log,
+      rateLimitWait: const Duration(seconds: 20),
     );
+    expect(clock.elapsed, lessThan(const Duration(seconds: 10)));
     final proposal = switch (ended.result) {
       final ToolsProposed p => p,
       final other => fail('not a proposal: $other'),
@@ -337,9 +340,223 @@ void main() {
       (7, 300, 25, 40),
     );
     expect(usage.contextWindow, isNull);
+    expect(
+      (
+        proposal.rateLimits?.fiveHour?.utilisation,
+        proposal.rateLimits?.sevenDay?.utilisation,
+      ),
+      (0.45, 0.08),
+    );
     expect(reported, ['Let me look.']);
     expect(ended.initTools, ['mcp__tools__fetch_page']);
     expect(log, isEmpty, reason: 'a proposal is a claude killed as it must be');
+  });
+
+  final proposingOne = [
+    init(['mcp__tools__fetch_page']),
+    ...proposing('', [
+      ('toolu_1', 'mcp__tools__fetch_page', {'url': 'https://e.x/1'}),
+    ]),
+  ];
+
+  test('a proposal whose rate limits never come ends after the wait, '
+      'without them', () async {
+    final clock = Stopwatch()..start();
+    final (ended, _) = await fake.ask(
+      fake.script(proposingOne, hang: true, mcpTools: ['fetch_page']),
+      tools: [fetch],
+      rateLimitWait: const Duration(milliseconds: 400),
+    );
+    expect(clock.elapsed, greaterThan(const Duration(milliseconds: 400)));
+    expect(
+      ended.result,
+      isA<ToolsProposed>().having((p) => p.rateLimits, 'rateLimits', isNull),
+    );
+  });
+
+  test('under 2.1.112 a proposal does not wait for rate limits', () async {
+    final clock = Stopwatch()..start();
+    final (ended, _) = await fake.ask(
+      fake.script(proposingOne, hang: true, mcpTools: ['fetch_page']),
+      tools: [fetch],
+      flags: ClaudeCodeFlags.withoutSafeModeOrRestricted,
+      rateLimitWait: const Duration(seconds: 20),
+    );
+    expect(clock.elapsed, lessThan(const Duration(seconds: 10)));
+    expect(ended.result, isA<ToolsProposed>());
+  });
+
+  test('claude asking the model again while a proposal waits stops the '
+      'run', () async {
+    final (ended, _) = await fake.ask(
+      fake.script(
+        [
+          ...proposingOne,
+          streamed({
+            'type': 'message_start',
+            'message': {'id': 'msg_2'},
+          }),
+          delta('asked again'),
+        ],
+        hang: true,
+        mcpTools: ['fetch_page'],
+      ),
+      tools: [fetch],
+      rateLimitWait: const Duration(seconds: 20),
+    );
+    expect(
+      ended.result,
+      isA<Failed>()
+          .having((f) => f.reason, 'reason', FailureReason.askedAgainAfterTools)
+          .having((f) => f.asked, 'asked', isTrue),
+    );
+  });
+
+  test('an answer carries the rate limits and the thinking tokens', () async {
+    final (ended, _) = await fake.ask(
+      fake.script([
+        init([]),
+        rateLimitEvent(fiveHour: 0.5, sevenDay: 0.25),
+        result(
+          'ok',
+          more: {
+            'usage': {
+              ...tokens(379, 0, 0, 23),
+              'output_tokens_details': {'thinking_tokens': 19},
+              'iterations': <Object?>[],
+            },
+            'modelUsage': {
+              'claude-haiku-5-5': {'contextWindow': 200000},
+            },
+          },
+        ),
+      ]),
+    );
+    final reply = answered(ended);
+    expect(
+      (reply.usage?.prompt, reply.usage?.output, reply.usage?.thinking),
+      (379, 23, 19),
+    );
+    expect(reply.usage?.contextWindow, 200000);
+    final limits = reply.rateLimits!;
+    expect(limits.status, RateLimitStatus.allowed);
+    expect(limits.window, RateLimitWindowKind.fiveHour);
+    expect(limits.resetsAt, DateTime.utc(2026, 12, 1, 3));
+    expect(limits.fiveHour?.utilisation, 0.5);
+    expect(limits.sevenDay?.utilisation, 0.25);
+    expect(limits.sevenDay?.resetsAt, DateTime.utc(2026, 12, 7, 13));
+  });
+
+  test('a seat over its limit is refused, typed from its rate limits', () async {
+    // As Claude Code 2.1.334 printed it on 3 Dec, over the seven-day window.
+    final (ended, _) = await fake.ask(
+      fake.script([
+        init([]),
+        jsonEncode({
+          'type': 'rate_limit_event',
+          'rate_limit_info': {
+            'status': 'rejected',
+            'resetsAt': 1796338800,
+            'rateLimitType': 'seven_day',
+            'overageStatus': 'rejected',
+            'isUsingOverage': false,
+            'unifiedWindows': {
+              'seven_day': {
+                'utilization': 1,
+                'resetsAt': 1796338800,
+                'status': 'rejected',
+                'surpassedThreshold': 1,
+              },
+            },
+          },
+        }),
+        jsonEncode({
+          'type': 'assistant',
+          'message': {
+            'model': '<synthetic>',
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'You have hit your limit'},
+            ],
+          },
+          'error': 'rate_limit',
+        }),
+        result('You have hit your limit', error: true),
+      ]),
+    );
+    final refused = switch (ended.result) {
+      final Refused r => r,
+      final other => fail('not Refused: $other'),
+    };
+    expect(refused.rateLimits.window, RateLimitWindowKind.sevenDay);
+    expect(refused.rateLimits.fiveHour, isNull);
+    expect(refused.rateLimits.sevenDay?.status, RateLimitStatus.rejected);
+    expect(refused.why, 'claude: You have hit your limit');
+  });
+
+  test('an error with no rejecting rate limit is a failure, not a '
+      'refusal', () async {
+    final (ended, _) = await fake.ask(
+      fake.script([
+        init([]),
+        rateLimitEvent(fiveHour: 0.1, sevenDay: 0.1),
+        result('Something broke', error: true),
+      ]),
+    );
+    expect(stopped(ended), 'claude: Something broke');
+  });
+
+  test('switches off the tokens-left line when asked', () async {
+    await fake.ask(
+      fake.script([init([]), result('ok')]),
+      tokensLeftLine: false,
+    );
+    expect(
+      const LineSplitter().convert(fake.noted('env')),
+      contains('CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off'),
+    );
+  });
+
+  test('one conversation, start to end, copying every stdout line', () async {
+    final raw = File('${fake.dir.path}/run.jsonl');
+    final lines = [init([]), delta('Hi Ada.'), result('Hi Ada.')];
+    final ended = await runConversation(
+      setup(systemPrompt: ''),
+      fake.launcher(fake.script(lines)),
+      planted: [
+        UserMessage.text('My name is Ada.'),
+        AssistantMessage.text('Hello Ada.'),
+      ],
+      question: UserMessage.text('What is my name?'),
+      deadline: const Duration(seconds: 10),
+      rawOutput: raw,
+    );
+    expect(answered(ended).text, 'Hi Ada.');
+    final copied = raw.readAsLinesSync();
+    for (final line in [...lines, ack]) {
+      expect(copied, contains(line));
+    }
+    expect(
+      copied.first,
+      contains('"subtype":"mcp_message"'),
+      reason: 'from its first line',
+    );
+  });
+
+  test('one conversation that does not start fails before asking', () async {
+    final ended = await runConversation(
+      setup(),
+      fake.launcher('${fake.dir.path}/no-such-claude'),
+      planted: const [],
+      question: UserMessage.text('hi'),
+      deadline: const Duration(seconds: 10),
+    );
+    expect(
+      ended.result,
+      isA<Failed>()
+          .having((f) => f.reason, 'reason', FailureReason.notStarted)
+          .having((f) => f.asked, 'asked', isFalse),
+    );
   });
 
   test('a call to a tool that was not offered stops partway', () async {

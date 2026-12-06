@@ -70,6 +70,8 @@ final class ClaudeCodeLauncher {
     this.start = Process.start,
     this.createProcessFolder = newFolderInSystemTemp,
     this.clock = DateTime.now,
+    this.tokensLeftLine = true,
+    this.rateLimitWait = const Duration(seconds: 2),
     void Function(String line)? log,
   }) : path = path ?? Platform.environment['PATH'] ?? '/usr/bin:/bin',
        log = log ?? _silent;
@@ -77,6 +79,16 @@ final class ClaudeCodeLauncher {
   final ClaudeCodeFlags flags;
   final Directory workingFolder;
   final String executable;
+
+  /// Whether Claude Code ends the message the model answers with its line
+  /// saying how many tokens are left. On by default, as Claude Code has it.
+  final bool tokensLeftLine;
+
+  /// How long a run that ends in tool calls waits after the model's message
+  /// for the seat's rate limits, which Claude Code sends on the line after.
+  /// Not waited for under [ClaudeCodeFlags.withoutSafeModeOrRestricted],
+  /// which no one has seen send them.
+  final Duration rateLimitWait;
 
   /// The only variable of this process's environment `claude` is given.
   final String path;
@@ -242,6 +254,10 @@ sealed class HeldClaude {
       onText: onText ?? (_) {},
       model: claude.setup.model,
       log: say,
+      rateLimitWait: switch (claude.launcher.flags) {
+        ClaudeCodeFlags.everyFlag => claude.launcher.rateLimitWait,
+        ClaudeCodeFlags.withoutSafeModeOrRestricted => null,
+      },
     ).run(deadline, stop: stop ?? Completer<void>().future);
     claude.log = claude.launcher.log;
     // Kept only after a whole answer: what its history then holds is what
@@ -261,6 +277,7 @@ sealed class HeldClaude {
           text: result.text,
           usage: result.usage,
           stop: result.stop,
+          rateLimits: result.rateLimits,
           kept: kept,
         ),
         initTools: claude.initTools,
@@ -319,14 +336,16 @@ final class WaitingClaude extends HeldClaude {
   WaitingClaude._(super.claude) : super._();
 
   /// Starts `claude` for [setup] with [launcher], waiting for messages on
-  /// stdin.
+  /// stdin. Each line it writes to stdout is copied to [rawOutput] as it
+  /// comes, which the caller closes once the claude is done with.
   ///
   /// A fresh home and config per `claude`, so no login, transcript or
   /// setting outlives it or is shared between concurrent runs.
   static Future<StartResult> start(
     ClaudeCodeSetup setup,
-    ClaudeCodeLauncher launcher,
-  ) async {
+    ClaudeCodeLauncher launcher, {
+    IOSink? rawOutput,
+  }) async {
     final Directory scratch;
     try {
       scratch = await launcher.createProcessFolder();
@@ -362,6 +381,8 @@ final class WaitingClaude extends HeldClaude {
           // Without it, a Claude Code that offers any tool also sends the
           // model a placeholder tool its init does not list.
           'ENABLE_TOOL_SEARCH': 'false',
+          if (!launcher.tokensLeftLine)
+            'CLAUDE_CODE_TOTAL_TOKENS_REMINDER': 'off',
           ...switch (setup.signIn) {
             ClaudeCodeSetupToken(:final token) => {
               'CLAUDE_CODE_OAUTH_TOKEN': token,
@@ -371,7 +392,9 @@ final class WaitingClaude extends HeldClaude {
         includeParentEnvironment: false,
       );
       return Started(
-        WaitingClaude._(_Claude(process, scratch, setup, launcher)),
+        WaitingClaude._(
+          _Claude(process, scratch, setup, launcher, rawOutput: rawOutput),
+        ),
       );
     } on Exception catch (e) {
       final why = switch (e) {
@@ -474,6 +497,7 @@ final class _Conversation {
     required this.onText,
     required this.model,
     required this.log,
+    required this.rateLimitWait,
   });
 
   final _Claude claude;
@@ -484,6 +508,17 @@ final class _Conversation {
   final void Function(String text) onText;
   final ClaudeModel model;
   final void Function(String line) log;
+
+  /// How long a proposal waits for the rate limits after its message; null
+  /// to end it at once.
+  final Duration? rateLimitWait;
+
+  /// The seat's rate limits, once Claude Code has said them.
+  RateLimits? _rateLimits;
+
+  /// A proposal made, waiting for the rate limits before the run ends.
+  ToolsProposed? _proposal;
+  Timer? _waiting;
 
   final _settled = Completer<RunResult>();
 
@@ -499,6 +534,7 @@ final class _Conversation {
   final _calls = <int, _CallArriving>{};
   Object? _startUsage;
   int? _output;
+  int? _thinking;
   StopReason? _stopReason;
 
   /// Runs for at most [deadline], stopping if [stop] completes first.
@@ -516,16 +552,24 @@ final class _Conversation {
       claude.kill();
       return DeadlineHit(deadline: deadline, asked: _asked);
     } finally {
+      _waiting?.cancel();
       claude.unlisten();
     }
   }
 
   Future<RunResult> _run() async {
-    if (await _checkMcp() case final refused?) return refused;
+    // A run stopped during the check fails as stopped, not as the check
+    // that its killing made fail.
+    if (await _checkMcp() case final refused?) {
+      return _settled.isCompleted ? _settled.future : refused;
+    }
     claude.listen(
       _read,
-      ended: () =>
-          _settle(_failed(FailureReason.claudeCodeExited, 'claude code exited')),
+      ended: () => _proposal == null
+          ? _settle(
+              _failed(FailureReason.claudeCodeExited, 'claude code exited'),
+            )
+          : _endProposal(),
     );
     _writeNext();
     return _settled.future;
@@ -630,7 +674,9 @@ final class _Conversation {
 
   void _read(String line) {
     if (_settled.isCompleted) return;
-    switch (ClaudeEvent.parse(line, model: model)) {
+    final event = ClaudeEvent.parse(line, model: model);
+    if (_proposal != null) return _readAfterProposal(event);
+    switch (event) {
       case Initialised(:final tools) when !_same(tools.toSet(), offered):
         // The last wall: if the flags ever stop taking every built-in tool
         // away, or another tool slips in, no model turn runs.
@@ -653,6 +699,8 @@ final class _Conversation {
         );
       case Notice():
         break;
+      case RateLimited(:final rateLimits):
+        _rateLimits = rateLimits;
       case _ when claude.initTools == null:
         _stop(
           FailureReason.initUnsaid,
@@ -691,6 +739,7 @@ final class _Conversation {
         _calls.clear();
         _startUsage = usage;
         _output = null;
+        _thinking = null;
         _stopReason = null;
       case TextArriving(:final text):
         _text.write(text);
@@ -713,26 +762,92 @@ final class _Conversation {
           );
         }
         arriving.json.write(json);
-      case MessageDelta(:final stopReason, :final output):
+      case MessageDelta(:final stopReason, :final output, :final thinking):
         _stopReason = stopReason ?? _stopReason;
         _output = output ?? _output;
+        _thinking = thinking ?? _thinking;
       case MessageStopped() when _calls.isNotEmpty:
         _propose();
       case MessageStopped():
         break;
       case Replied(:final text, :final usage, :final stop):
-        _settle(Answered(text: text, usage: usage, stop: stop));
+        _settle(
+          Answered(
+            text: text,
+            usage: usage,
+            stop: stop,
+            rateLimits: _rateLimits,
+          ),
+        );
       case Unanswered(:final why):
-        _stop(FailureReason.claudeCodeError, 'claude: $why');
+        claude.kill();
+        // A seat over its limit: Claude Code says so with a rejecting rate
+        // limit, then an error, without reaching the model.
+        if (_rateLimits case final limits?
+            when limits.status == RateLimitStatus.rejected) {
+          _settle(Refused(rateLimits: limits, why: 'claude: $why'));
+        } else {
+          _settle(_failed(FailureReason.claudeCodeError, 'claude: $why'));
+        }
     }
   }
 
-  /// Settles the run with the tools the model's message called, stopping
-  /// `claude` first: it waits for a permission that never comes, so it has
-  /// asked nothing more.
-  void _propose() {
+  /// After a proposal, Claude Code waits for a permission it is never
+  /// given, so the next line should be the seat's rate limits and nothing
+  /// else of the model's: a new message means it asked the model again.
+  void _readAfterProposal(ClaudeEvent event) {
+    switch (event) {
+      case RateLimited(:final rateLimits):
+        _rateLimits = rateLimits;
+        _endProposal();
+      case MessageStarted() ||
+          TextArriving() ||
+          ToolCallStarted() ||
+          ToolInputArriving():
+        _waiting?.cancel();
+        _stop(
+          FailureReason.askedAgainAfterTools,
+          'the model called tools, and claude code asked the model again',
+        );
+      case Initialised() ||
+          Acknowledged() ||
+          MessageDelta() ||
+          MessageStopped() ||
+          Replied() ||
+          Unanswered() ||
+          Unreadable() ||
+          Compacted() ||
+          Notice() ||
+          AssistantSpoke() ||
+          Other():
+        break;
+    }
+  }
+
+  /// Ends the run with the waiting proposal and the rate limits said by
+  /// now, stopping `claude`.
+  void _endProposal() {
+    _waiting?.cancel();
     claude.kill();
+    if (_proposal case final proposal?) {
+      _settle(
+        ToolsProposed(
+          text: proposal.text,
+          calls: proposal.calls,
+          usage: proposal.usage,
+          rateLimits: _rateLimits,
+        ),
+      );
+    }
+  }
+
+  /// Makes the proposal of the tools the model's message called, and ends
+  /// the run with it once the rate limits come or [rateLimitWait] passes.
+  /// `claude` waits meanwhile for a permission that never comes, so it
+  /// asks nothing more; any failure stops it at once.
+  void _propose() {
     if (_stopReason != StopReason.toolUse) {
+      claude.kill();
       return _settle(
         _failed(
           FailureReason.toolsWithoutToolUse,
@@ -746,6 +861,7 @@ final class _Conversation {
       final arriving = _calls[index]!;
       final id = ToolCallId.parse(arriving.id);
       if (id == null) {
+        claude.kill();
         return _settle(
           _failed(
             FailureReason.unreadableCallId,
@@ -757,6 +873,7 @@ final class _Conversation {
       try {
         input = arriving.input();
       } on FormatException catch (e) {
+        claude.kill();
         return _settle(
           _failed(
             FailureReason.unreadableInput,
@@ -774,13 +891,17 @@ final class _Conversation {
         ),
       );
     }
-    _settle(
-      ToolsProposed(
-        text: '$_text',
-        calls: calls,
-        usage: ClaudeEvent.streamUsage(_startUsage, _output),
-      ),
+    _proposal = ToolsProposed(
+      text: '$_text',
+      calls: calls,
+      usage: ClaudeEvent.streamUsage(_startUsage, _output, _thinking),
     );
+    switch (rateLimitWait) {
+      case final wait?:
+        _waiting = Timer(wait, _endProposal);
+      case null:
+        _endProposal();
+    }
   }
 
   static bool _same(Set<String> a, Set<String> b) =>
@@ -814,9 +935,14 @@ final class _CallArriving {
 /// It answers the runner's MCP server itself, from its start, so a
 /// waiting claude is ready before any run takes it.
 final class _Claude {
-  _Claude(this.process, this.scratch, this.setup, this.launcher)
-    : started = launcher.clock(),
-      log = launcher.log {
+  _Claude(
+    this.process,
+    this.scratch,
+    this.setup,
+    this.launcher, {
+    required this.rawOutput,
+  }) : started = launcher.clock(),
+       log = launcher.log {
     process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -834,6 +960,8 @@ final class _Claude {
   final Directory scratch;
   final ClaudeCodeSetup setup;
   final ClaudeCodeLauncher launcher;
+  /// Where each line of its stdout is copied, when anywhere.
+  final IOSink? rawOutput;
   final DateTime started;
   var hasExited = false;
 
@@ -870,6 +998,7 @@ final class _Claude {
   /// A permission request is never answered: that is what keeps an offered
   /// tool from running and the model from being asked again.
   void _route(String line) {
+    rawOutput?.writeln(line);
     final Object? json;
     try {
       json = decodeJsonRefusingDuplicateKeysAndUnsafeIntegers(line);

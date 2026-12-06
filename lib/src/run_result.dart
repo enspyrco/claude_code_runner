@@ -30,6 +30,59 @@ final class RunUsage {
   int get prompt => input + (cacheCreation ?? 0) + cacheRead;
 }
 
+/// Whether a seat may be used, as a rate limit says.
+enum RateLimitStatus {
+  allowed,
+  allowedWarning,
+  rejected,
+
+  /// A status this code has never seen.
+  unknown,
+}
+
+/// One of a seat's usage windows.
+enum RateLimitWindowKind {
+  fiveHour,
+  sevenDay,
+
+  /// A window this code has never seen.
+  unknown,
+}
+
+/// How much of one window is used: [utilisation] from 0 to 1, and when it
+/// resets. Each is null when Claude Code did not say it.
+final class RateLimitWindow {
+  const RateLimitWindow({
+    required this.status,
+    required this.utilisation,
+    required this.resetsAt,
+  });
+
+  final RateLimitStatus status;
+  final double? utilisation;
+  final DateTime? resetsAt;
+}
+
+/// A seat's rate limits as Claude Code's `rate_limit_event` gives them:
+/// whether it may be used, by which window, when that window resets, and
+/// each window it reported. A window is null when it was not reported:
+/// a refusal has been seen to report the seven-day window alone.
+final class RateLimits {
+  const RateLimits({
+    required this.status,
+    required this.window,
+    required this.resetsAt,
+    required this.fiveHour,
+    required this.sevenDay,
+  });
+
+  final RateLimitStatus status;
+  final RateLimitWindowKind window;
+  final DateTime? resetsAt;
+  final RateLimitWindow? fiveHour;
+  final RateLimitWindow? sevenDay;
+}
+
 /// How a whole answer ended.
 enum AnswerStop {
   /// The model finished its turn.
@@ -81,7 +134,8 @@ enum FailureReason {
   unreadableCallId('the model called a tool with an unreadable id'),
   unreadableInput('the model called a tool with unreadable input'),
   compacted('claude code summarised the conversation in place of it'),
-  claudeCodeError('claude code reported an error');
+  claudeCodeError('claude code reported an error'),
+  notStarted('claude code did not start');
 
   const FailureReason(this.description, {this.isAlarm = false});
 
@@ -96,37 +150,54 @@ sealed class RunResult {
   const RunResult();
 }
 
-/// The model answered in whole: its [text], what it spent, and how it
-/// stopped. [kept] is the claude that answered, still running, when the
-/// run asked to keep it and the answer [AnswerStop.finished]; its next run
-/// continues this conversation.
+/// The model answered in whole: its [text], what it spent, how it stopped,
+/// and the seat's [rateLimits] when Claude Code said them. [kept] is the
+/// claude that answered, still running, when the run asked to keep it and
+/// the answer [AnswerStop.finished]; its next run continues this
+/// conversation.
 final class Answered extends RunResult {
   const Answered({
     required this.text,
     required this.usage,
     required this.stop,
+    this.rateLimits,
     this.kept,
   });
 
   final String text;
   final RunUsage? usage;
   final AnswerStop stop;
+  final RateLimits? rateLimits;
   final AnsweredClaude? kept;
 }
 
 /// The model's message called offered tools, which did not run: Claude
 /// Code asked to run them, was never answered, and was ended. [usage] has
 /// no context window, which Claude Code says only at a whole answer.
+/// [rateLimits] are null when Claude Code did not say them in the moment
+/// the run waits for them after the message.
 final class ToolsProposed extends RunResult {
   const ToolsProposed({
     required this.text,
     required this.calls,
     required this.usage,
+    this.rateLimits,
   });
 
   final String text;
   final List<ToolCall> calls;
   final RunUsage? usage;
+  final RateLimits? rateLimits;
+}
+
+/// The seat is over its limit, so the model was never reached: Claude Code
+/// said so with a rejecting rate limit, then an error. [rateLimits] say
+/// which window and when it resets.
+final class Refused extends RunResult {
+  const Refused({required this.rateLimits, required this.why});
+
+  final RateLimits rateLimits;
+  final String why;
 }
 
 /// The run failed for [reason], [why] saying more.

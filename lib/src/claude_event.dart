@@ -86,6 +86,8 @@ sealed class ClaudeEvent {
         subtype,
       ),
       {'type': 'result'} => const Unanswered('result of no kind'),
+      {'type': 'rate_limit_event', 'rate_limit_info': final Object? info} =>
+        RateLimited(_rateLimits(info)),
       {'type': 'assistant'} => const AssistantSpoke(),
       _ when JsonObject.parse(json) != null => const Other(),
       _ => const Unreadable(),
@@ -129,29 +131,103 @@ sealed class ClaudeEvent {
         {'usage': {'output_tokens': final int output}} => output,
         _ => null,
       },
+      thinking: switch (event) {
+        {'usage': final Object? usage} => _thinking(usage),
+        _ => null,
+      },
     ),
     {'type': 'message_stop'} => const MessageStopped(),
     _ => const Other(),
   };
 
   /// What one streamed model message spent: [start] is the usage its start
-  /// reported and [output] its tokens out as its end reported them. Null
-  /// when they say nothing readable.
-  static RunUsage? streamUsage(Object? start, int? output) => switch (start) {
-    {
-      'input_tokens': final int input,
-      'cache_read_input_tokens': final int cacheRead,
-      'output_tokens': final int started,
-    } =>
-      RunUsage(
-        input: input,
-        cacheRead: cacheRead,
-        output: output ?? started,
-        cacheCreation: switch (start) {
-          {'cache_creation_input_tokens': final int created} => created,
+  /// reported, and [output] and [thinking] its tokens out as its end
+  /// reported them. Null when they say nothing readable.
+  static RunUsage? streamUsage(Object? start, int? output, int? thinking) =>
+      switch (start) {
+        {
+          'input_tokens': final int input,
+          'cache_read_input_tokens': final int cacheRead,
+          'output_tokens': final int started,
+        } =>
+          RunUsage(
+            input: input,
+            cacheRead: cacheRead,
+            output: output ?? started,
+            cacheCreation: switch (start) {
+              {'cache_creation_input_tokens': final int created} => created,
+              _ => null,
+            },
+            thinking: thinking,
+          ),
+        _ => null,
+      };
+
+  /// The part of a usage's tokens out spent thinking, or null when it does
+  /// not say.
+  static int? _thinking(Object? usage) => switch (usage) {
+    {'output_tokens_details': {'thinking_tokens': final int thinking}} =>
+      thinking,
+    _ => null,
+  };
+
+  /// A `rate_limit_event`'s `rate_limit_info`, every part of it it can read.
+  static RateLimits _rateLimits(Object? info) {
+    RateLimitWindow? window(Object? raw) => switch (raw) {
+      {'status': final String status} => RateLimitWindow(
+        status: _parseStatus(status),
+        utilisation: switch (raw) {
+          {'utilization': final num used} => used.toDouble(),
           _ => null,
         },
+        resetsAt: _time(raw),
       ),
+      _ => null,
+    };
+    final windows = switch (info) {
+      {'unifiedWindows': final Object? windows} => windows,
+      _ => null,
+    };
+    return RateLimits(
+      status: switch (info) {
+        {'status': final String status} => _parseStatus(status),
+        _ => RateLimitStatus.unknown,
+      },
+      window: switch (info) {
+        {'rateLimitType': final String kind} => _parseWindowKind(kind),
+        _ => RateLimitWindowKind.unknown,
+      },
+      resetsAt: _time(info),
+      fiveHour: switch (windows) {
+        {'five_hour': final Object? w} => window(w),
+        _ => null,
+      },
+      sevenDay: switch (windows) {
+        {'seven_day': final Object? w} => window(w),
+        _ => null,
+      },
+    );
+  }
+
+  static RateLimitStatus _parseStatus(String raw) => switch (raw) {
+    'allowed' => RateLimitStatus.allowed,
+    'allowed_warning' => RateLimitStatus.allowedWarning,
+    'rejected' => RateLimitStatus.rejected,
+    _ => RateLimitStatus.unknown,
+  };
+
+  static RateLimitWindowKind _parseWindowKind(String raw) => switch (raw) {
+    'five_hour' => RateLimitWindowKind.fiveHour,
+    'seven_day' => RateLimitWindowKind.sevenDay,
+    _ => RateLimitWindowKind.unknown,
+  };
+
+  /// A `resetsAt`, in seconds since the epoch, as a time.
+  static DateTime? _time(Object? raw) => switch (raw) {
+    {'resetsAt': final int seconds} => DateTime.fromMillisecondsSinceEpoch(
+      seconds * 1000,
+      isUtc: true,
+    ),
     _ => null,
   };
 
@@ -190,6 +266,7 @@ sealed class ClaudeEvent {
             {'cache_creation_input_tokens': final int created} => created,
             _ => null,
           },
+          thinking: _thinking(last),
           contextWindow: window,
         ),
       _ => null,
@@ -248,12 +325,23 @@ final class ToolInputArriving extends ClaudeEvent {
   final String json;
 }
 
-/// The end of a model message: why it stopped and its tokens out, each
-/// when said.
+/// The end of a model message: why it stopped, its tokens out, and those
+/// of them spent thinking, each when said.
 final class MessageDelta extends ClaudeEvent {
-  const MessageDelta({required this.stopReason, required this.output});
+  const MessageDelta({
+    required this.stopReason,
+    required this.output,
+    required this.thinking,
+  });
   final StopReason? stopReason;
   final int? output;
+  final int? thinking;
+}
+
+/// The seat's rate limits, as they stood for this run.
+final class RateLimited extends ClaudeEvent {
+  const RateLimited(this.rateLimits);
+  final RateLimits rateLimits;
 }
 
 /// A model message is complete.
@@ -299,7 +387,7 @@ final class AssistantSpoke extends ClaudeEvent {
   const AssistantSpoke();
 }
 
-/// Any other event, such as a rate limit notice.
+/// Any other event.
 final class Other extends ClaudeEvent {
   const Other();
 }

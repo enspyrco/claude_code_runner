@@ -88,6 +88,38 @@ List<String> proposing(
   streamed({'type': 'message_stop'}),
 ];
 
+/// A `rate_limit_event` allowing the seat, as 2.1.331 printed it, with each
+/// window's use: the five-hour window resetting 1 Dec 2026 03:00 UTC, the
+/// seven-day one 7 Dec 13:00 UTC.
+String rateLimitEvent({required num fiveHour, required num sevenDay}) {
+  int seconds(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
+  final fiveHourResets = seconds(DateTime.utc(2026, 12, 1, 3));
+  final sevenDayResets = seconds(DateTime.utc(2026, 12, 7, 13));
+  return jsonEncode({
+    'type': 'rate_limit_event',
+    'rate_limit_info': {
+      'status': 'allowed',
+      'resetsAt': fiveHourResets,
+      'rateLimitType': 'five_hour',
+      'overageStatus': 'rejected',
+      'overageDisabledReason': 'org_level_disabled',
+      'isUsingOverage': false,
+      'unifiedWindows': {
+        'five_hour': {
+          'utilization': fiveHour,
+          'resetsAt': fiveHourResets,
+          'status': 'allowed',
+        },
+        'seven_day': {
+          'utilization': sevenDay,
+          'resetsAt': sevenDayResets,
+          'status': 'allowed',
+        },
+      },
+    },
+  });
+}
+
 /// What Claude Code acknowledges an appended message with, as 2.1.112 does:
 /// its `num_turns` counts the messages so far, not the model's turns.
 final ack = jsonEncode({
@@ -359,6 +391,8 @@ done
     Future<Directory> Function() createProcessFolder =
         ClaudeCodeLauncher.newFolderInSystemTemp,
     List<String>? log,
+    bool tokensLeftLine = true,
+    Duration rateLimitWait = const Duration(milliseconds: 200),
   }) => ClaudeCodeLauncher(
     flags: flags,
     workingFolder: work,
@@ -366,6 +400,8 @@ done
     path: '/usr/bin:/bin',
     createProcessFolder: createProcessFolder,
     log: log?.add,
+    tokensLeftLine: tokensLeftLine,
+    rateLimitWait: rateLimitWait,
   );
 
   /// Starts [claude] and runs [planted] then [question] in it: how the run
@@ -379,10 +415,18 @@ done
     Duration deadline = const Duration(seconds: 10),
     List<String>? log,
     ClaudeCodeFlags flags = ClaudeCodeFlags.everyFlag,
+    bool tokensLeftLine = true,
+    Duration rateLimitWait = const Duration(milliseconds: 200),
   }) async {
     final started = await WaitingClaude.start(
       setup(systemPrompt: systemPrompt, tools: tools),
-      launcher(claude, log: log, flags: flags),
+      launcher(
+        claude,
+        log: log,
+        flags: flags,
+        tokensLeftLine: tokensLeftLine,
+        rateLimitWait: rateLimitWait,
+      ),
     );
     final waiting = switch (started) {
       Started(:final claude) => claude,
