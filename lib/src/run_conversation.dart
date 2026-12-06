@@ -12,7 +12,9 @@ import 'run_result.dart';
 /// streams, and [log] what is for whoever runs this.
 ///
 /// A `claude` that does not start is [Failed] with
-/// [FailureReason.notStarted], the model never asked.
+/// [FailureReason.notStarted], the model never asked. A copy to
+/// [rawOutput] that fails is said in the log when it fails; the run goes
+/// on.
 Future<RunEnded> runConversation(
   ClaudeCodeSetup setup,
   ClaudeCodeLauncher launcher, {
@@ -23,7 +25,22 @@ Future<RunEnded> runConversation(
   void Function(String text)? onText,
   void Function(String line)? log,
 }) async {
-  final sink = rawOutput?.openWrite();
+  final say = log ?? launcher.log;
+  // Opened here, not by openWrite alone: openWrite opens lazily, and an
+  // open that fails before the first write is an error no one can catch.
+  IOSink? sink;
+  if (rawOutput != null) {
+    try {
+      await rawOutput.writeAsString('');
+      sink = rawOutput.openWrite();
+    } on FileSystemException catch (e) {
+      say('raw output to ${rawOutput.path} failed: ${e.message}');
+    }
+  }
+  final copied = sink?.done.then<void>(
+    (_) {},
+    onError: (Object e) => say('raw output to ${rawOutput?.path} failed: $e'),
+  );
   try {
     final started = await WaitingClaude.start(setup, launcher, rawOutput: sink);
     return switch (started) {
@@ -54,6 +71,8 @@ Future<RunEnded> runConversation(
       ),
     };
   } finally {
-    await sink?.close();
+    // close() returns the same failure [copied] has already said.
+    await sink?.close().then<void>((_) {}, onError: (Object _) {});
+    await copied;
   }
 }

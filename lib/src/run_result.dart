@@ -109,6 +109,7 @@ enum FailureReason {
   stopped('the caller stopped the run'),
   toolsNeverListed('claude code exited before it asked for the tools'),
   mcpStatusUnsaid('claude code did not say which MCP tools it offers'),
+  mcpServerNotConnected('the runner\'s MCP server did not connect in time'),
   otherMcpTools('claude code offers MCP tools other than those asked for'),
   otherMcpServers('claude code offers MCP servers other than the runner\'s'),
   otherToolsOffered('claude code offered tools other than those asked for'),

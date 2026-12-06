@@ -252,18 +252,26 @@ sealed class HeldClaude {
       );
     }
     claude.log = say;
-    final result = await _Conversation(
-      claude,
-      messages,
-      {for (final tool in claude.setup.tools) tool.name.offered},
-      onText: onText ?? (_) {},
-      model: claude.setup.model,
-      log: say,
-      rateLimitWait: switch (claude.launcher.flags) {
-        ClaudeCodeFlags.everyFlag => claude.launcher.rateLimitWait,
-        ClaudeCodeFlags.withoutSafeModeOrRestricted => null,
-      },
-    ).run(deadline, stop: stop ?? Completer<void>().future);
+    final RunResult result;
+    var returned = false;
+    try {
+      result = await _Conversation(
+        claude,
+        messages,
+        {for (final tool in claude.setup.tools) tool.name.offered},
+        onText: onText ?? (_) {},
+        model: claude.setup.model,
+        log: say,
+        rateLimitWait: switch (claude.launcher.flags) {
+          ClaudeCodeFlags.everyFlag => claude.launcher.rateLimitWait,
+          ClaudeCodeFlags.withoutSafeModeOrRestricted => null,
+        },
+      ).run(deadline, stop: stop ?? Completer<void>().future);
+      returned = true;
+    } finally {
+      // Whatever escapes a run, the claude it took, and its token, ends.
+      if (!returned) await claude.end(say);
+    }
     claude.log = claude.launcher.log;
     // Kept only after a whole answer: what its history then holds is what
     // the caller would resend.
@@ -572,8 +580,10 @@ final class _Conversation {
       return await _run().timeout(deadline);
     } on TimeoutException {
       claude.kill();
-      // A proposal waiting only for the rate limits is a whole answer.
-      return _proposal ?? DeadlineHit(deadline: deadline, asked: _asked);
+      // Settled here, so a check still running writes nothing after. A
+      // proposal waiting only for the rate limits is a whole answer.
+      _settle(_proposal ?? DeadlineHit(deadline: deadline, asked: _asked));
+      return _settled.future;
     } finally {
       _waiting?.cancel();
       claude.unlisten();
@@ -649,6 +659,13 @@ final class _Conversation {
             when settling.elapsed < const Duration(seconds: 5):
           await Future<void>.delayed(const Duration(milliseconds: 20));
           continue;
+        case {'mcpServers': []} ||
+            {'mcpServers': [{'name': toolServer, 'status': 'pending'}]}:
+          return const Failed(
+            reason: FailureReason.mcpServerNotConnected,
+            why: 'the runner\'s MCP server did not connect within 5 s',
+            asked: false,
+          );
         case {
           'mcpServers': [
             {
@@ -836,24 +853,26 @@ final class _Conversation {
 
   /// After a proposal, Claude Code waits for a permission it is never
   /// given, so nothing more of the model's should come: a new message
-  /// means it asked the model again. The rate limits, compaction and an
-  /// error are read before this, as for the whole run.
+  /// means it asked the model again, and a result means the turn went on
+  /// without that permission. The rate limits, compaction and an error are
+  /// read before this, as for the whole run.
   void _readAfterProposal(ClaudeEvent event) {
     switch (event) {
       case MessageStarted() ||
           TextArriving() ||
           ToolCallStarted() ||
-          ToolInputArriving():
+          ToolInputArriving() ||
+          Replied():
         _waiting?.cancel();
         _stop(
           FailureReason.askedAgainAfterTools,
-          'the model called tools, and claude code asked the model again',
+          'the model called tools, and claude code went on without the '
+          'runner\'s permission',
         );
       case Initialised() ||
           Acknowledged() ||
           MessageDelta() ||
           MessageStopped() ||
-          Replied() ||
           Unanswered() ||
           Unreadable() ||
           Compacted() ||
@@ -986,7 +1005,7 @@ final class _Claude {
        log = launcher.log {
     // Malformed bytes become U+FFFD, so the line reads as unreadable rather
     // than ending the stream with an error no one catches.
-    process.stdout
+    _stdout = process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(
@@ -994,7 +1013,7 @@ final class _Claude {
           onError: (Object e) => log('claude\'s stdout failed: $e'),
           onDone: _stdoutEnded,
         );
-    process.stderr
+    _stderrListener = process.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .listen(
           (text) {
@@ -1030,10 +1049,8 @@ final class _Claude {
   /// ended.
   var askedToRunTool = false;
 
-  /// Whether [finish] has run: after it, nothing is copied to [rawOutput],
-  /// which its owner may have closed, though a child left behind can still
-  /// write to the pipe.
-  var _finished = false;
+  late final StreamSubscription<String> _stdout;
+  late final StreamSubscription<String> _stderrListener;
 
   void Function(String line)? _onLine;
   void Function()? _onEnded;
@@ -1061,7 +1078,7 @@ final class _Claude {
   /// A permission request is never answered: that is what keeps an offered
   /// tool from running and the model from being asked again.
   void _route(String line) {
-    if (!_finished) rawOutput?.writeln(line);
+    rawOutput?.writeln(line);
     final Object? json;
     try {
       json = decodeJsonRefusingDuplicateKeysAndUnsafeIntegers(line);
@@ -1217,9 +1234,14 @@ final class _Claude {
       },
     );
     // A child `claude` left behind can hold its pipes open after it exits.
+    // Then the pipes are let go of, so nothing more is read, copied or
+    // kept, and nothing holds this claude, and its token, in memory.
     await Future.wait([_stdoutDone.future, _stderrDone.future])
         .timeout(const Duration(seconds: 2), onTimeout: () => []);
-    _finished = true;
+    await Future.wait([_stdout.cancel(), _stderrListener.cancel()]);
+    if (!_stdoutDone.isCompleted) _stdoutEnded();
+    if (!_stderrDone.isCompleted) _stderrDone.complete();
+    _unread.clear();
     await scratch.delete(recursive: true);
     return exitCode;
   }

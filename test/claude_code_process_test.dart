@@ -557,6 +557,22 @@ void main() {
     );
   });
 
+  test('raw output that cannot be written is said in the log, and the run '
+      'still answers', () async {
+    final log = <String>[];
+    final ended = await runConversation(
+      setup(),
+      fake.launcher(fake.script([init([]), result('ok')])),
+      planted: const [],
+      question: UserMessage.text('hi'),
+      deadline: const Duration(seconds: 10),
+      rawOutput: File('${fake.dir.path}/no-such-folder/run.jsonl'),
+      log: log.add,
+    );
+    expect(answered(ended).text, 'ok');
+    expect(log, contains(contains('raw output to')));
+  });
+
   test('one conversation that does not start fails before asking', () async {
     final ended = await runConversation(
       setup(),
@@ -757,6 +773,27 @@ void main() {
         'params': {'name': 'fetch_page', 'arguments': <String, Object?>{}},
       },
     },
+  });
+
+  test('a result while a proposal waits fails the run: the turn went on '
+      'without permission', () async {
+    final (ended, _) = await fake.ask(
+      fake.script(
+        [...proposingOne, result('went on anyway')],
+        hang: true,
+        mcpTools: ['fetch_page'],
+      ),
+      tools: [fetch],
+      rateLimitWait: const Duration(seconds: 20),
+    );
+    expect(
+      ended.result,
+      isA<Failed>().having(
+        (f) => f.reason,
+        'reason',
+        FailureReason.askedAgainAfterTools,
+      ),
+    );
   });
 
   test('a tool call while a proposal waits fails the run, though rate '
