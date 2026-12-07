@@ -3,7 +3,7 @@ description: >-
   Runs Claude Code (`claude -p`) as a model you call, not an agent: every
   built-in tool off, earlier turns planted exactly as given, tool calls
   returned instead of run, and a typed result with usage and rate limits.
-version: 0.1.0
+version: 0.2.0
 repository: https://github.com/enspyrco/claude_code_runner
 topics:
   - claude
@@ -16,7 +16,7 @@ environment:
 # A package that runs anywhere depends on no `is_` package at run time;
 # test/dependencies_test.dart fails if one is named here.
 dependencies:
-  checked_json: ^0.5.0
+  checked_json: ^0.6.0
 
 dev_dependencies:
   lints: ^6.1.0
