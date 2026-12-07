@@ -509,17 +509,7 @@ void main() {
               },
             },
           }),
-          jsonEncode({
-            'type': 'assistant',
-            'message': {
-              'model': '<synthetic>',
-              'role': 'assistant',
-              'content': [
-                {'type': 'text', 'text': 'You have hit your limit'},
-              ],
-            },
-            'error': 'rate_limit',
-          }),
+          usageLimitReached,
           result('You have hit your limit', error: true),
         ]),
       );
@@ -529,10 +519,47 @@ void main() {
       };
       expect(refused.rateLimits.window, RateLimitWindowKind.sevenDay);
       expect(refused.rateLimits.fiveHour, isNull);
+      // The window's use comes only from the rate limit event.
       expect(refused.rateLimits.sevenDay?.status, RateLimitStatus.rejected);
       expect(refused.why, 'claude: You have hit your limit');
     },
   );
+
+  test('a seat over its limit is refused from Claude Code\'s own message '
+      'alone', () async {
+    final (ended, _) = await fake.ask(
+      fake.script([
+        init([]),
+        usageLimitReached,
+        result('You have hit your limit', error: true),
+      ]),
+    );
+    final refused = switch (ended.result) {
+      final Refused r => r,
+      final other => fail('not Refused: $other'),
+    };
+    expect(refused.rateLimits.status, RateLimitStatus.rejected);
+    expect(refused.rateLimits.window, RateLimitWindowKind.sevenDay);
+    expect(refused.rateLimits.resetsAt, DateTime.utc(2026, 12, 3, 23));
+    expect(refused.rateLimits.sevenDay, isNull);
+  });
+
+  test('a seat over its limit is refused when its allowing rate limit '
+      'came before', () async {
+    final (ended, _) = await fake.ask(
+      fake.script([
+        init([]),
+        rateLimitEvent(fiveHour: 0.1, sevenDay: 0.1),
+        usageLimitReached,
+        result('You have hit your limit', error: true),
+      ]),
+    );
+    final refused = switch (ended.result) {
+      final Refused r => r,
+      final other => fail('not Refused: $other'),
+    };
+    expect(refused.rateLimits.status, RateLimitStatus.rejected);
+  });
 
   test('an error with no rejecting rate limit is a failure, not a '
       'refusal', () async {

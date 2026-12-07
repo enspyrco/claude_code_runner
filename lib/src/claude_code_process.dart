@@ -551,6 +551,9 @@ final class _Conversation {
   /// The seat's rate limits, once Claude Code has said them.
   RateLimits? _rateLimits;
 
+  /// The limits Claude Code's own message said the seat was refused under.
+  RateLimits? _limitReached;
+
   /// A proposal made, waiting for the rate limits before the run ends.
   ToolsProposed? _proposal;
   Timer? _waiting;
@@ -763,10 +766,16 @@ final class _Conversation {
       case Unanswered(:final why):
         claude.kill();
         // A seat over its limit: Claude Code says so with a rejecting rate
-        // limit, then an error, without reaching the model.
-        if (_rateLimits case final limits?
-            when limits.status == RateLimitStatus.rejected) {
-          _settle(Refused(rateLimits: limits, why: 'claude: $why'));
+        // limit and with a message of its own, without reaching the model.
+        // Either is enough, in any order; the rate limit says each window's
+        // use, so it is preferred.
+        final refusedUnder = switch (_rateLimits) {
+          final limits? when limits.status == RateLimitStatus.rejected =>
+            limits,
+          _ => _limitReached,
+        };
+        if (refusedUnder != null) {
+          _settle(Refused(rateLimits: refusedUnder, why: 'claude: $why'));
         } else {
           _settle(_failed(FailureReason.claudeCodeError, 'claude: $why'));
         }
@@ -775,6 +784,8 @@ final class _Conversation {
       case RateLimited(:final rateLimits):
         _rateLimits = rateLimits;
         if (_proposal != null) _endProposal();
+      case UsageLimitReached(:final rateLimits):
+        _limitReached = rateLimits;
       case final event when _proposal != null:
         _readAfterProposal(event);
       case _ when claude.initTools == null:
@@ -892,6 +903,7 @@ final class _Conversation {
           Compacted() ||
           Notice() ||
           RateLimited() ||
+          UsageLimitReached() ||
           AssistantSpoke() ||
           Other():
         break;
