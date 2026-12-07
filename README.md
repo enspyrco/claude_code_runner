@@ -124,8 +124,9 @@ Claude Code writes the working folder's path into the first message, so
 **its name is text the model reads**. Name it for what it means to the
 model. Use one folder for every run: identical request beginnings are what
 the prompt cache matches, and a folder per run was measured to write about
-36k tokens to the cache and read none. With every tool off, nothing is ever
-written there.
+36k tokens to the cache and read none
+([experiment 28](https://github.com/enspyrco/claude_code_runner/tree/main/experiments/shared_working_directory_cache)).
+With every tool off, nothing is ever written there.
 
 ## Keeping a claude running
 
@@ -147,7 +148,8 @@ Two things to know before keeping any:
   claudes when you are measuring the model.
 - **A kept claude holds the seat's token in memory**, in its environment,
   for as long as it runs. Claude Code has no timeout of its own: one left
-  waiting on a permission request was seen still waiting 53 hours later.
+  waiting on a permission request was seen still waiting 53 hours later
+  ([experiment 40](https://github.com/enspyrco/claude_code_runner/tree/main/experiments/rate_limit_event_on_tool_steps_and_refusals)).
   End every one you don't run. The deadline you give `run` is the only
   thing that ends a run Claude Code never finishes.
 
@@ -159,3 +161,7 @@ when each resets. On a plain answer it comes before the result. On a tool
 step it comes on the line after the model's message ends, so the runner
 waits up to `rateLimitWait` (2 s) for it, and ends as soon as it arrives.
 A seat over its limit is `Refused`, with the window and its reset time.
+The order on a plain answer was measured in
+[experiment 39](https://github.com/enspyrco/claude_code_runner/tree/main/experiments/claude_code_additions_on_a_seat),
+and the order on a tool step and a refusal's events in
+[experiment 40](https://github.com/enspyrco/claude_code_runner/tree/main/experiments/rate_limit_event_on_tool_steps_and_refusals).

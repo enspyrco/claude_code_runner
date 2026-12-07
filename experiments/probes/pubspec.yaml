@@ -1,0 +1,9 @@
+name: claude_code_runner_probes
+description: Programs that probe how Claude Code behaves, for claude_code_runner's experiments.
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dev_dependencies:
+  lints: ^6.1.0

@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
       - run: dart pub get
+      # The experiments' probes are a package of their own, analysed with the rest.
+      - run: dart pub get --directory experiments/probes
       - run: dart analyze --fatal-infos
       - run: dart test
       - run: dart pub publish --dry-run
