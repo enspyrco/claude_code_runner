@@ -25,7 +25,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 - **2.1.323:** on the Mac next.
 - **2.1.325:** on the Mac from 24 Nov 09:26.
 - **2.1.326:** on the Mac from 25 Nov; it updated itself mid-session. enspyr-syd also runs 2.1.326, an unpinned global npm install.
-- **2.1.331 and 2.1.332:** on the Mac on 3 Dec and 5 Dec; it keeps updating itself.
+- **2.1.331 and 2.1.332:** on the Mac on 3 Dec, and 5 to 6 Dec; it keeps updating itself.
 - **2.1.334:** on the LG TV (aarch64, native) on 3 Dec.
 - **2.1.112:** on the VisionFive 2 (riscv64). It's the last plain-JavaScript release, so the last that runs there.
 
@@ -85,6 +85,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 | 38 | [claude_code_named_tool_deferral](claude_code_named_tool_deferral/) | 30 Nov | 2.1.326 | no way found to defer an MCP tool; a tool named mid-conversation rewrites `tools[]` | raw |
 | 39 | [claude_code_additions_on_a_seat](claude_code_additions_on_a_seat/) | 30 Nov – 1 Dec | 2.1.326 | the model takes the environment note as its own; simple mode signs out; `rate_limit_event` comes before `result`; a seat caches for 1h | raw |
 | 40 | [rate_limit_event_on_tool_steps_and_refusals](rate_limit_event_on_tool_steps_and_refusals/) | 3 Dec | 2.1.331, 2.1.334 | a tool step sends `rate_limit_event` after `message_stop`; a refusal sends a typed `rejected` event before its text | raw |
+| 41 | [seat_calibration_prompt_floors](seat_calibration_prompt_floors/) | 6 Dec | 2.1.332 | "Say ok." costs 341 to 383 prompt tokens by model; the 5.x models have 1M windows; `CLAUDE_CODE_OVERRIDE_DATE` does nothing | raw |
 
 ## The experiments
 
@@ -483,6 +484,19 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 - **Driver:** unchanged. It stops claude at a tool call's `message_stop`, so it would miss the event there. Reading plan usage needs it to read one line further. A refusal is answered `stoppedPartway` with the text as its reason; whether it should be a typed `nothingRan` is open.
 - **Unchecked:** whether every call sends the event. All five real calls that ran past `message_stop` did.
 - **Raw.** The TV's `init` line is cut to counts; the README says why.
+
+### 41. seat_calibration_prompt_floors
+- **6 Dec. Real API on seat 1, nine calls, 2.1.332, through `replay_scenario`; and the stand-in API for the request bytes. [Folder](seat_calibration_prompt_floors/).**
+- **Question:** what does a near-empty call cost on each model, how exactly does padding add to it, and can a bench control Claude Code's extra lines?
+- **Result:**
+  - "Say ok." costs 341 prompt tokens on Haiku 4.5 (three runs, all equal), 379 on Opus 5.5, 383 on Sonnet 5.5 and 379 on Fable 5.2, with these flags.
+  - Opus 5.5, Sonnet 5.5 and Fable 5.2 report a 1,000,000-token window and a 128,000 output limit; Haiku 4.5 reports 200,000 and 32,000.
+  - Padding adds exactly: each repeat of a ten-token sentence adds 10, plus a fixed 2 once for the join (+22,502 at 2,250 repeats, +45,002 at 4,500).
+  - Two planted turns with `shouldQuery: false` reached the model.
+  - `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off` removes only the `<total_tokens>` block. `CLAUDE_CODE_OVERRIDE_DATE` changes nothing, in three spellings.
+- **Driver:** unchanged.
+- **Unchecked:** the floor under any other flag set; the padding rate on the 5.x models.
+- **Raw.**
 
 ## Never run
 

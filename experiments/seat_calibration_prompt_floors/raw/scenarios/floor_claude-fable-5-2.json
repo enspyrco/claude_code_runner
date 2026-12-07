@@ -1,0 +1,20 @@
+{
+  "system": "",
+  "model": "claude-fable-5-2",
+  "tools": [],
+  "transcript": [],
+  "stdin": [
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Say ok."
+          }
+        ]
+      }
+    }
+  ]
+}

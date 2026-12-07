@@ -1,0 +1,70 @@
+{
+  "system": "",
+  "model": "claude-haiku-4-5",
+  "tools": [],
+  "transcript": [],
+  "stdin": [
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "My name is Ada."
+          }
+        ]
+      },
+      "shouldQuery": false
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello Ada."
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "I drink green tea."
+          }
+        ]
+      },
+      "shouldQuery": false
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Noted."
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "What is my name, and what do I drink? One line."
+          }
+        ]
+      }
+    }
+  ]
+}
