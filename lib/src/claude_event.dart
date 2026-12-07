@@ -88,6 +88,14 @@ sealed class ClaudeEvent {
       {'type': 'result'} => const Unanswered('result of no kind'),
       {'type': 'rate_limit_event', 'rate_limit_info': final Object? info} =>
         RateLimited(_rateLimits(info)),
+      // Claude Code's own message for a seat over its limit, from model
+      // `<synthetic>`, carries the limits it was refused under.
+      {
+        'type': 'assistant',
+        'api_error': 'usage_limit_reached',
+        'api_error_params': {'rate_limit_info': final Object? info},
+      } =>
+        UsageLimitReached(_rateLimits(info)),
       {'type': 'assistant'} => const AssistantSpoke(),
       _ when JsonObject.parse(json) != null => const Other(),
       _ => const Unreadable(),
@@ -365,6 +373,14 @@ final class Replied extends ClaudeEvent {
 final class Unanswered extends ClaudeEvent {
   const Unanswered(this.why);
   final String why;
+}
+
+/// Claude Code refused to ask the model because the seat is over its limit,
+/// under [rateLimits]. They carry no window's use, as a `rate_limit_event`
+/// does.
+final class UsageLimitReached extends ClaudeEvent {
+  const UsageLimitReached(this.rateLimits);
+  final RateLimits rateLimits;
 }
 
 /// A line that is not a JSON object.

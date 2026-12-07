@@ -120,6 +120,34 @@ String rateLimitEvent({required num fiveHour, required num sevenDay}) {
   });
 }
 
+/// Claude Code's own message for a seat over its limit, as 2.1.334 printed
+/// it on 3 Dec, the seven-day window resetting 3 Dec 2026 23:00 UTC.
+final usageLimitReached = jsonEncode({
+  'type': 'assistant',
+  'message': {
+    'model': '<synthetic>',
+    'role': 'assistant',
+    'content': [
+      {'type': 'text', 'text': 'You have hit your limit'},
+    ],
+  },
+  'error': 'rate_limit',
+  'is_api_error_message': true,
+  'api_error_status': 429,
+  'api_error': 'usage_limit_reached',
+  'api_error_params': {
+    'rate_limit_info': {
+      'status': 'rejected',
+      'resetsAt': 1796338800,
+      'rateLimitType': 'seven_day',
+      'overageStatus': 'rejected',
+      'overageDisabledReason': 'org_level_disabled_until',
+      'isUsingOverage': false,
+    },
+  },
+  'api_error_type': 'rate_limit_error',
+});
+
 /// What Claude Code acknowledges an appended message with, as 2.1.112 does:
 /// its `num_turns` counts the messages so far, not the model's turns.
 final ack = jsonEncode({

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1
+
+- A seat over its limit is `Refused` from Claude Code's own message alone,
+  whose `api_error` is `usage_limit_reached` and whose `api_error_params`
+  carry the limits. It no longer needs a rejecting `rate_limit_event` before
+  the error, so a refusal whose rate limit comes late, or not at all, is no
+  longer a `Failed` run. When both come, the `rate_limit_event`'s limits are
+  used, since only they say each window's use.
+
 ## 0.2.0
 
 - Requires `checked_json` ^0.6.0. `JsonObject` appears in the public API
