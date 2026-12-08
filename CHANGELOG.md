@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.2
+
+- Follows Claude Code when the API overloads mid-reply (experiment 42). A
+  message that ends with no `message_delta` was abandoned. If Claude Code
+  then asks the model again from the start, the run follows it, and the new
+  `onTextRetracted` callback says the text given to `onText` so far is not
+  part of the answer. A retry without streaming that answers in text is
+  answered from Claude Code's result. When it asks the model to continue
+  the blocks it kept, or retries without streaming and the reply calls
+  tools, the run stops with the new
+  `FailureReason.replyRepairedAfterOverload`, where 0.2.1 failed with
+  `toolsWithoutToolUse` or waited until its deadline.
+- `FailureReason` has a new value, so a `switch` over every value needs a
+  case for it.
+
 ## 0.2.1
 
 - A seat over its limit is `Refused` from Claude Code's own message alone,

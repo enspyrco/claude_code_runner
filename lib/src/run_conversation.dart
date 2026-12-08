@@ -9,7 +9,8 @@ import 'run_result.dart';
 /// appended, then [question], and returns once the whole answer ends, or
 /// [deadline] passes. Every line `claude` writes to stdout is copied to
 /// [rawOutput] when given. [onText] is given the reply's text as it
-/// streams, and [log] what is for whoever runs this.
+/// streams, [onTextRetracted] is called when the text given so far is not
+/// part of the answer, and [log] is given what is for whoever runs this.
 ///
 /// A `claude` that does not start is [Failed] with
 /// [FailureReason.notStarted], the model never asked. A copy to
@@ -23,6 +24,7 @@ Future<RunEnded> runConversation(
   required Duration deadline,
   File? rawOutput,
   void Function(String text)? onText,
+  void Function()? onTextRetracted,
   void Function(String line)? log,
 }) async {
   final say = log ?? launcher.log;
@@ -49,6 +51,7 @@ Future<RunEnded> runConversation(
         question,
         deadline: deadline,
         onText: onText,
+        onTextRetracted: onTextRetracted,
         log: log,
       ),
       NotStarted(:final why) => (

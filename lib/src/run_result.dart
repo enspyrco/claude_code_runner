@@ -137,6 +137,10 @@ enum FailureReason {
   ),
   inputForUnseenCall('input arrived for a tool call never seen to start'),
   toolsWithoutToolUse('the model called tools but stopped for another reason'),
+  replyRepairedAfterOverload(
+    'the API overloaded mid-reply, and claude code repaired the reply in a '
+    'way the runner does not follow',
+  ),
   unreadableCallId('the model called a tool with an unreadable id'),
   unreadableInput('the model called a tool with unreadable input'),
   compacted('claude code summarised the conversation in place of it'),

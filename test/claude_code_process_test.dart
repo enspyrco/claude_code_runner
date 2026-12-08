@@ -743,6 +743,94 @@ void main() {
     }
   });
 
+  group('after the API overloads mid-reply', () {
+    FailureReason? reason(RunEnded ended) => switch (ended.result) {
+      Failed(:final reason) => reason,
+      _ => null,
+    };
+
+    test('a retried stream is followed, and the text before it is '
+        'retracted', () async {
+      final (ended, reported) = await fake.ask(
+        fake.script([
+          init([]),
+          ...overloaded(''),
+          ...proposing('done', [], stop: 'end_turn'),
+          result('done'),
+        ]),
+      );
+      expect(answered(ended).text, 'done');
+      expect(reported, [retracted, 'done']);
+    });
+
+    test('a retry without streaming retracts the partial text and answers '
+        'with Claude Code\'s result', () async {
+      final (ended, reported) = await fake.ask(
+        fake.script([
+          init([]),
+          ...overloaded('FIRST ATTEMPT'),
+          wholeBlock({'type': 'text', 'text': 'done'}),
+          result('done'),
+        ]),
+      );
+      expect(answered(ended).text, 'done');
+      expect(reported, ['FIRST ATTEMPT', retracted]);
+    });
+
+    test('a retry without streaming that calls tools stops partway, since '
+        'its calls come only whole', () async {
+      final (ended, _) = await fake.ask(
+        fake.script(
+          [
+            init(['mcp__tools__fetch_page']),
+            ...overloaded('FIRST ATTEMPT'),
+            wholeBlock({'type': 'text', 'text': 'Let me look.'}),
+            wholeBlock({
+              'type': 'tool_use',
+              'id': 'toolu_1',
+              'name': 'mcp__tools__fetch_page',
+              'input': {'url': 'https://e.x/1'},
+            }),
+          ],
+          hang: true,
+          mcpTools: ['fetch_page'],
+        ),
+        tools: [fetch],
+      );
+      expect(reason(ended), FailureReason.replyRepairedAfterOverload);
+      expect(stopped(ended), contains('without streaming'));
+    });
+
+    test('a kept block that the model is asked to continue stops partway, '
+        'even with a tool call dropped half-built', () async {
+      final (ended, reported) = await fake.ask(
+        fake.script(
+          [
+            init(['mcp__tools__fetch_page']),
+            ...overloaded('FIRST ATTEMPT', finished: true).take(3),
+            streamed({
+              'type': 'content_block_start',
+              'index': 1,
+              'content_block': {
+                'type': 'tool_use',
+                'id': 'toolu_1',
+                'name': 'mcp__tools__fetch_page',
+                'input': <String, Object?>{},
+              },
+            }),
+            streamed({'type': 'message_stop'}),
+          ],
+          hang: true,
+          mcpTools: ['fetch_page'],
+        ),
+        tools: [fetch],
+      );
+      expect(reason(ended), FailureReason.replyRepairedAfterOverload);
+      expect(stopped(ended), contains('continue the part it kept'));
+      expect(reported, ['FIRST ATTEMPT']);
+    });
+  });
+
   test('a second tool call in the same block stops partway', () async {
     final lines = proposing('', [('toolu_1', 'mcp__tools__fetch_page', {})]);
     final (ended, _) = await fake.ask(
