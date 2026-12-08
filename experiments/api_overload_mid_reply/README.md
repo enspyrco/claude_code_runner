@@ -57,3 +57,7 @@ Each `out.jsonl` was replayed through the runner's reader (0.2.1) as a fake `cla
 ## Scrub
 
 Temp paths are `<tmp>/` and `device_id` values are `<device>`. No line carries an account id, an email or a token; the session ids are random per run.
+
+## What changed in the runner
+
+0.2.2 reads a `message_stop` with no `message_delta` as an abandoned attempt. It follows a retry from the start, and calls the new `onTextRetracted` so a caller showing live text can drop it. It answers a text-only retry without streaming from Claude Code's `result`. It stops with `FailureReason.replyRepairedAfterOverload` on a continuation, or on a retry without streaming that calls tools: https://github.com/enspyrco/claude_code_runner/pull/9.

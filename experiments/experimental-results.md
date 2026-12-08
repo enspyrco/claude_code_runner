@@ -508,7 +508,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
   - With a block finished, it keeps the finished blocks, drops a half-built tool call, and asks the model to continue with a synthetic user message ("Your response above was cut off mid-stream…"). Its `result` holds only the continuation's text.
   - Every abandoned attempt ends in a `message_stop` with no `message_delta` before it.
   - Runner 0.2.1 follows only the first repair. It fails a continuation that dropped a tool call (`toolsWithoutToolUse`), misses tool calls from a non-streaming retry until its deadline, and gives `onText` text that the answer doesn't hold.
-- **Runner:** to be decided.
+- **Runner:** 0.2.2 reads a `message_stop` with no `message_delta` as an abandoned attempt. It follows a retry from the start and calls `onTextRetracted`, and stops with `replyRepairedAfterOverload` on a continuation or on a retry without streaming that calls tools. https://github.com/enspyrco/claude_code_runner/pull/9.
 - **Unchecked:** the real API's mid-stream error, other versions, a second overload during the repair.
 - **Raw.**
 
