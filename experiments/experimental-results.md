@@ -27,7 +27,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 - **2.1.326:** on the Mac from 25 Nov; it updated itself mid-session. enspyr-syd also runs 2.1.326, an unpinned global npm install.
 - **2.1.331 and 2.1.332:** on the Mac on 3 Dec, and 5 to 8 Dec; it keeps updating itself.
 - **2.1.334:** on the LG TV (aarch64, native) on 3 Dec.
-- **2.1.112:** on the VisionFive 2 (riscv64). It's the last plain-JavaScript release, so the last that runs there.
+- **2.1.112:** on the VisionFive 2 (riscv64). It's the last plain-JavaScript release, so the last that runs there. On 8 Dec also on the Mac, as npm's `cli.js` run with node.
 
 "Stand-in API" means [`probes/bin/stand_in_anthropic_api.dart`](probes/bin/stand_in_anthropic_api.dart), reached through `ANTHROPIC_BASE_URL`. It logs every request body and streams a canned reply, so it shows exactly what Claude Code sends. It can't show what the real API does with a request, such as cache hits. "Real API" means a real seat.
 
@@ -87,6 +87,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 | 40 | [rate_limit_event_on_tool_steps_and_refusals](rate_limit_event_on_tool_steps_and_refusals/) | 3 Dec | 2.1.331, 2.1.334 | a tool step sends `rate_limit_event` after `message_stop`; a refusal sends a typed `rejected` event before its text | raw |
 | 41 | [seat_calibration_prompt_floors](seat_calibration_prompt_floors/) | 6 Dec | 2.1.332 | "Say ok." costs 341 to 383 prompt tokens by model; the 5.x models have 1M windows; `CLAUDE_CODE_OVERRIDE_DATE` does nothing | raw |
 | 42 | [api_overload_mid_reply](api_overload_mid_reply/) | 8 Dec | 2.1.332 | an overload is repaired three ways: retry the stream, retry without streaming, or keep the finished blocks and ask the model to continue | raw |
+| 43 | [claude_code_effort_levels](claude_code_effort_levels/) | 8–9 Dec | 2.1.332, 2.1.326, 2.1.112 | `--effort` is sent as `output_config.effort` only to models that take it; defaults differ by model; `ultra` is refused by 2.1.112 and ignored by 2.1.332 | raw |
 
 ## The experiments
 
@@ -510,6 +511,19 @@ An experiment whose code or raw output survived has a folder here. The folder ho
   - Runner 0.2.1 follows only the first repair. It fails a continuation that dropped a tool call (`toolsWithoutToolUse`), misses tool calls from a non-streaming retry until its deadline, and gives `onText` text that the answer doesn't hold.
 - **Runner:** 0.2.2 reads a `message_stop` with no `message_delta` as an abandoned attempt. It follows a retry from the start and calls `onTextRetracted`, and stops with `replyRepairedAfterOverload` on a continuation or on a retry without streaming that calls tools. https://github.com/enspyrco/claude_code_runner/pull/9.
 - **Unchecked:** the real API's mid-stream error, other versions, a second overload during the repair.
+- **Raw.**
+
+### 43. claude_code_effort_levels
+- **8 Dec. Stand-in API, eight models × no flag, five levels and `ultra`, on 2.1.332 and on 2.1.112's npm `cli.js`, through `replay_scenario`; and `CLAUDE_CODE_EFFORT_LEVEL` on two models. 9 Dec: five models × four settings on 2.1.326. [Folder](claude_code_effort_levels/).**
+- **Question:** what does `--effort` change in the request, for each level and model, and what happens to `ultra`?
+- **Result:**
+  - Effort is sent as `output_config.effort` with the beta `effort-2025-11-24` and adaptive thinking, and only to models Claude Code thinks take it. The rest get a fixed thinking budget of 31999 and no effort.
+  - The default differs by model: `high` on Opus 4.6, `xhigh` on Opus 4.7, `medium` on the 5.x models.
+  - Opus 4.6 sends `xhigh` as `high`, and so does Fable 5.2 on 2.1.112, without a warning.
+  - 2.1.112 ignores effort for Haiku, Sonnet and Opus 5.5, which it doesn't know. 2.1.326, which enspyr-syd runs, sends it to them as 2.1.332 does (9 Dec: no flag, `low`, `medium`, `max`).
+  - `--effort ultra` makes 2.1.112 exit 1 before any request; 2.1.332 warns on stderr and sends the default. Through the variable, `ultra` is ignored silently on both.
+- **Runner:** `ClaudeCodeSetup.effort` (0.2.3), the flag's five levels or null for the model's default, passed as `--effort` and part of the setup's equality.
+- **Unchecked:** what the real API does with each level; other models and versions.
 - **Raw.**
 
 ## Never run

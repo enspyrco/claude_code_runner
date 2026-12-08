@@ -30,6 +30,7 @@ final class ClaudeCodeSetup {
     required this.model,
     required this.systemPrompt,
     List<OfferedTool> tools = const [],
+    this.effort,
   }) : tools = List.unmodifiable(tools);
 
   final ClaudeCodeSignIn signIn;
@@ -37,11 +38,16 @@ final class ClaudeCodeSetup {
   final String systemPrompt;
   final List<OfferedTool> tools;
 
+  /// The effort `claude` starts with, for every reply it gives; null for
+  /// the model's own default, which Claude Code chooses.
+  final ClaudeCodeEffort? effort;
+
   @override
   bool operator ==(Object other) =>
       other is ClaudeCodeSetup &&
       other.signIn == signIn &&
       other.model == model &&
+      other.effort == effort &&
       other.systemPrompt == systemPrompt &&
       other.tools.length == tools.length &&
       [for (var i = 0; i < tools.length; i++) other.tools[i] == tools[i]]
@@ -49,7 +55,7 @@ final class ClaudeCodeSetup {
 
   @override
   int get hashCode =>
-      Object.hash(signIn, model, systemPrompt, Object.hashAll(tools));
+      Object.hash(signIn, model, effort, systemPrompt, Object.hashAll(tools));
 }
 
 /// How `claude` processes are started: the [executable], by path or by
@@ -128,6 +134,7 @@ final class ClaudeCodeLauncher {
     ClaudeModel model,
     ClaudeCodeFlags flags, {
     required File systemPromptFile,
+    ClaudeCodeEffort? effort,
   }) => [
     '-p',
     '--tools',
@@ -154,6 +161,7 @@ final class ClaudeCodeLauncher {
     '--include-partial-messages',
     '--model',
     model.value,
+    if (effort != null) ...['--effort', effort.name],
     '--system-prompt-file',
     systemPromptFile.path,
   ];
@@ -385,6 +393,7 @@ final class WaitingClaude extends HeldClaude {
           setup.model,
           launcher.flags,
           systemPromptFile: systemPromptFile,
+          effort: setup.effort,
         ),
         workingDirectory: launcher.workingFolder.path,
         environment: {

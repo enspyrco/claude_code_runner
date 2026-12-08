@@ -2,11 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 /// `stand_in_anthropic_api <port> <log> <tool> [plain|calls=N] [<overload>]`:
-/// a stand-in for the Messages API that logs each request body to `<log>`
-/// and streams a canned reply. By default the first reply holds a text block
-/// and two `tool_use` blocks for `<tool>`, and every later reply is "done".
-/// With an [Overload] point, the first reply fails there with
-/// `overloaded_error` instead, and the replies after it follow the plan.
+/// a stand-in for the Messages API that logs each request body and
+/// `anthropic-beta` header to `<log>` and streams a canned reply. By default
+/// the first reply holds a text block and two `tool_use` blocks for `<tool>`,
+/// and every later reply is "done". With an [Overload] point, the first reply
+/// fails there with `overloaded_error` instead, and the replies after it
+/// follow the plan.
 Future<void> main(List<String> args) async {
   final port = int.parse(args[0]);
   final log = File(args[1]);
@@ -30,7 +31,7 @@ Future<void> main(List<String> args) async {
   await for (final req in server) {
     final body = await utf8.decoder.bind(req).join();
     log.writeAsStringSync(
-      '${jsonEncode({'path': req.uri.path, 'body': body})}\n',
+      '${jsonEncode({'path': req.uri.path, 'beta': req.headers.value('anthropic-beta'), 'body': body})}\n',
       mode: FileMode.append,
     );
     if (!req.uri.path.startsWith('/v1/messages') ||

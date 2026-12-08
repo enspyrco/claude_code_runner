@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.3
+
+- `ClaudeCodeSetup.effort` starts `claude` with `--effort`: a
+  `ClaudeCodeEffort` of the flag's five levels (`low`, `medium`, `high`,
+  `xhigh`, `max`), or null, the default, for the model's own. It is part of
+  the setup's equality, so a `claude` started at one effort is never taken
+  for a setup with another. Experiment 43 found that Claude Code sends it
+  only to models that take it, lowers a level a model lacks without a
+  warning, and on 2.1.112 ignores it for the 5.5 models. A level the flag
+  doesn't list, such as `ultra`, makes 2.1.112 refuse to start, so the type
+  can't hold one.
+
 ## 0.2.2
 
 - Follows Claude Code when the API overloads mid-reply (experiment 42). A

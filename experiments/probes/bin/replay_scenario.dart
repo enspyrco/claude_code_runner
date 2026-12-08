@@ -19,6 +19,7 @@ import 'package:claude_code_runner_probes/stand_in_mcp_server.dart';
 /// Environment: PORT sends claude to a stand-in API on that port, otherwise
 /// the real one with the setup token in T. WORK is a fixed working folder
 /// shared by every run. PASS_ENV=A,B copies those variables to claude.
+/// EFFORT is passed to claude as `--effort`.
 /// DEADLINE_SECONDS (default 300) kills claude if the run hasn't ended by
 /// then, and writes `DEADLINE` to `<out.jsonl>`. MCP_CONFIG replaces the `--mcp-config` JSON; its server must still be
 /// the SDK server [standInServerName], which this program answers. The
@@ -93,6 +94,7 @@ Future<void> main(List<String> args) async {
       '--permission-prompt-tool',
       'stdio',
       if (session != null) ...['--resume', session],
+      if (env['EFFORT'] case final effort?) ...['--effort', effort],
     ],
     workingDirectory: work.path,
     environment: {
