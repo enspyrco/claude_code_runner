@@ -96,7 +96,15 @@ sealed class ClaudeEvent {
         'api_error_params': {'rate_limit_info': final Object? info},
       } =>
         UsageLimitReached(_rateLimits(info)),
-      {'type': 'assistant'} => const AssistantSpoke(),
+      {'type': 'assistant', 'message': {'content': final List<Object?> blocks}}
+          when blocks.any(
+            (b) => switch (b) {
+              {'type': 'tool_use'} => true,
+              _ => false,
+            },
+          ) =>
+        const AssistantSpoke(callsTools: true),
+      {'type': 'assistant'} => const AssistantSpoke(callsTools: false),
       _ when JsonObject.parse(json) != null => const Other(),
       _ => const Unreadable(),
     };
@@ -402,9 +410,11 @@ final class Notice extends ClaudeEvent {
   const Notice();
 }
 
-/// An assistant message as Claude Code reports it: the model was asked.
+/// An assistant message as Claude Code reports it, one finished block at a
+/// time: the model was asked. [callsTools] when the block is a tool call.
 final class AssistantSpoke extends ClaudeEvent {
-  const AssistantSpoke();
+  const AssistantSpoke({required this.callsTools});
+  final bool callsTools;
 }
 
 /// Any other event.

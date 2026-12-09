@@ -228,6 +228,7 @@ sealed class HeldClaude {
     required Duration deadline,
     required bool keepAfterAnswer,
     required void Function(String text)? onText,
+    required void Function()? onTextRetracted,
     required Future<void>? stop,
     required void Function(String line)? log,
   }) async {
@@ -260,6 +261,7 @@ sealed class HeldClaude {
         messages,
         {for (final tool in claude.setup.tools) tool.name.offered},
         onText: onText ?? (_) {},
+        onTextRetracted: onTextRetracted ?? () {},
         model: claude.setup.model,
         log: say,
         rateLimitWait: switch (claude.launcher.flags) {
@@ -456,8 +458,11 @@ final class WaitingClaude extends HeldClaude {
   /// only appended, so the model reads them exactly as given and in order;
   /// then [question], the message the model answers. Runs for at most
   /// [deadline], and ends early when [stop] completes. [onText] is given
-  /// the reply's text as it streams; [log] what is for whoever runs this,
-  /// the launcher's log by default.
+  /// the reply's text as it streams. [onTextRetracted] is called when the
+  /// text given so far is not part of the answer: the API overloaded and
+  /// Claude Code asked the model again. The answer itself is always
+  /// whole. [log] is given what is for whoever runs this, the launcher's
+  /// log by default.
   ///
   /// With [keepAfterAnswer], a whole answer leaves the claude running, as
   /// [Answered.kept]; otherwise, and after any other ending, it is ended.
@@ -467,6 +472,7 @@ final class WaitingClaude extends HeldClaude {
     required Duration deadline,
     bool keepAfterAnswer = false,
     void Function(String text)? onText,
+    void Function()? onTextRetracted,
     Future<void>? stop,
     void Function(String line)? log,
   }) => _run(
@@ -474,6 +480,7 @@ final class WaitingClaude extends HeldClaude {
     deadline: deadline,
     keepAfterAnswer: keepAfterAnswer,
     onText: onText,
+    onTextRetracted: onTextRetracted,
     stop: stop,
     log: log,
   );
@@ -502,6 +509,7 @@ final class AnsweredClaude extends HeldClaude {
     required Duration deadline,
     bool keepAfterAnswer = false,
     void Function(String text)? onText,
+    void Function()? onTextRetracted,
     Future<void>? stop,
     void Function(String line)? log,
   }) => _run(
@@ -509,6 +517,7 @@ final class AnsweredClaude extends HeldClaude {
     deadline: deadline,
     keepAfterAnswer: keepAfterAnswer,
     onText: onText,
+    onTextRetracted: onTextRetracted,
     stop: stop,
     log: log,
   );
@@ -530,6 +539,7 @@ final class _Conversation {
     this.messages,
     this.offered, {
     required this.onText,
+    required this.onTextRetracted,
     required this.model,
     required this.log,
     required this.rateLimitWait,
@@ -541,6 +551,7 @@ final class _Conversation {
   /// The names the tools are offered under, as the model sees them.
   final Set<String> offered;
   final void Function(String text) onText;
+  final void Function() onTextRetracted;
   final ClaudeModel model;
   final void Function(String line) log;
 
@@ -574,6 +585,16 @@ final class _Conversation {
   int? _output;
   int? _thinking;
   ({StopReason reason, String wire})? _stopReason;
+
+  /// Whether the model's message so far has said why it stopped, which a
+  /// message the API finished always does before `message_stop`, and
+  /// whether Claude Code has reported a finished block of it.
+  var _stopSaid = false;
+  var _blockFinished = false;
+
+  /// Whether an overloaded message was abandoned and Claude Code is asking
+  /// the model again, with no new message started yet.
+  var _retrying = false;
 
   /// Runs for at most [deadline], stopping if [stop] completes, with a
   /// value or an error, first.
@@ -814,8 +835,18 @@ final class _Conversation {
             'written';
         log('ALARM: $why');
         _stop(FailureReason.askedBeforeEveryMessage, why);
+      // After an overload, Claude Code may ask again without streaming, and
+      // then the reply comes only as these lines, which the runner does not
+      // collect calls from.
+      case AssistantSpoke(callsTools: true) when _retrying:
+        _stop(
+          FailureReason.replyRepairedAfterOverload,
+          'the API overloaded mid-reply, and claude code asked again without '
+          'streaming; the tool calls of that reply came only as whole '
+          'messages',
+        );
       case AssistantSpoke():
-        break;
+        _blockFinished = true;
       case MessageStarted(:final usage):
         if (_calls.isNotEmpty) {
           return _stop(
@@ -824,11 +855,13 @@ final class _Conversation {
           );
         }
         _text.clear();
-        _calls.clear();
         _startUsage = usage;
         _output = null;
         _thinking = null;
         _stopReason = null;
+        _stopSaid = false;
+        _blockFinished = false;
+        _retrying = false;
       case TextArriving(:final text):
         _text.write(text);
         onText(text);
@@ -860,6 +893,24 @@ final class _Conversation {
         _stopReason = stopReason ?? _stopReason;
         _output = output ?? _output;
         _thinking = thinking ?? _thinking;
+        _stopSaid = true;
+      // A stop no `message_delta` came before is Claude Code's own, for a
+      // message the API abandoned with an error such as an overload.
+      case MessageStopped() when !_stopSaid && _blockFinished:
+        // Claude Code keeps the finished blocks and asks the model to go
+        // on from them, so the reply would be two messages, the second a
+        // continuation of the first.
+        _stop(
+          FailureReason.replyRepairedAfterOverload,
+          'the API overloaded mid-reply, and claude code asked the model to '
+          'continue the part it kept',
+        );
+      case MessageStopped() when !_stopSaid:
+        // Claude Code asks the model again from the start.
+        _text.clear();
+        _calls.clear();
+        _retrying = true;
+        onTextRetracted();
       case MessageStopped() when _calls.isNotEmpty:
         _propose();
       case MessageStopped():

@@ -88,6 +88,34 @@ List<String> proposing(
   streamed({'type': 'message_stop'}),
 ];
 
+/// Claude Code's line for one finished block of a model message, [block].
+String wholeBlock(Map<String, Object?> block) => jsonEncode({
+  'type': 'assistant',
+  'message': {
+    'id': 'msg_1',
+    'role': 'assistant',
+    'content': [block],
+  },
+});
+
+/// A message the API abandoned with `overloaded_error` after saying [text],
+/// as 2.1.332 printed it in experiment 42: Claude Code ends it with stops
+/// of its own and no `message_delta`. With [finished], the text block had
+/// ended, and Claude Code printed it whole first.
+List<String> overloaded(String text, {bool finished = false}) => [
+  streamed({
+    'type': 'message_start',
+    'message': {
+      'id': 'msg_0',
+      'usage': {...tokens(10, 0, 0, 1)},
+    },
+  }),
+  if (text.isNotEmpty) delta(text),
+  if (finished) wholeBlock({'type': 'text', 'text': text}),
+  streamed({'type': 'content_block_stop', 'index': 0}),
+  streamed({'type': 'message_stop'}),
+];
+
 /// A `rate_limit_event` allowing the seat, as 2.1.331 printed it, with each
 /// window's use: the five-hour window resetting 1 Dec 2026 03:00 UTC, the
 /// seven-day one 7 Dec 13:00 UTC.
@@ -467,10 +495,15 @@ done
       question ?? UserMessage.text('hello'),
       deadline: deadline,
       onText: reported.add,
+      onTextRetracted: () => reported.add(retracted),
     );
     return (ended, reported);
   }
 }
+
+/// What [FakeClaude.ask] reports in place of text when the text so far is
+/// retracted.
+const retracted = '<retracted>';
 
 /// A setup on the test token and Haiku.
 ClaudeCodeSetup setup({
