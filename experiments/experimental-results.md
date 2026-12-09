@@ -25,7 +25,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 - **2.1.323:** on the Mac next.
 - **2.1.325:** on the Mac from 24 Nov 09:26.
 - **2.1.326:** on the Mac from 25 Nov; it updated itself mid-session. enspyr-syd also runs 2.1.326, an unpinned global npm install.
-- **2.1.331 and 2.1.332:** on the Mac on 3 Dec, and 5 to 6 Dec; it keeps updating itself.
+- **2.1.331 and 2.1.332:** on the Mac on 3 Dec, and 5 to 8 Dec; it keeps updating itself.
 - **2.1.334:** on the LG TV (aarch64, native) on 3 Dec.
 - **2.1.112:** on the VisionFive 2 (riscv64). It's the last plain-JavaScript release, so the last that runs there.
 
@@ -86,6 +86,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 | 39 | [claude_code_additions_on_a_seat](claude_code_additions_on_a_seat/) | 30 Nov – 1 Dec | 2.1.326 | the model takes the environment note as its own; simple mode signs out; `rate_limit_event` comes before `result`; a seat caches for 1h | raw |
 | 40 | [rate_limit_event_on_tool_steps_and_refusals](rate_limit_event_on_tool_steps_and_refusals/) | 3 Dec | 2.1.331, 2.1.334 | a tool step sends `rate_limit_event` after `message_stop`; a refusal sends a typed `rejected` event before its text | raw |
 | 41 | [seat_calibration_prompt_floors](seat_calibration_prompt_floors/) | 6 Dec | 2.1.332 | "Say ok." costs 341 to 383 prompt tokens by model; the 5.x models have 1M windows; `CLAUDE_CODE_OVERRIDE_DATE` does nothing | raw |
+| 42 | [api_overload_mid_reply](api_overload_mid_reply/) | 8 Dec | 2.1.332 | an overload is repaired three ways: retry the stream, retry without streaming, or keep the finished blocks and ask the model to continue | raw |
 
 ## The experiments
 
@@ -496,6 +497,19 @@ An experiment whose code or raw output survived has a folder here. The folder ho
   - `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off` removes only the `<total_tokens>` block. `CLAUDE_CODE_OVERRIDE_DATE` changes nothing, in three spellings.
 - **Driver:** unchanged.
 - **Unchecked:** the floor under any other flag set; the padding rate on the 5.x models.
+- **Raw.**
+
+### 42. api_overload_mid_reply
+- **8 Dec. Stand-in API failing its first reply with `overloaded_error` at six points, 2.1.332, through `replay_scenario`; each output then replayed through the runner's reader. [Folder](api_overload_mid_reply/). https://github.com/enspyrco/claude_code_runner/issues/6.**
+- **Question:** what does Claude Code print when the API overloads part way through a reply, and does the runner's reader follow it?
+- **Result:**
+  - With nothing but `message_start` received, Claude Code retries the stream. An HTTP 529 shows as a `system` line with `subtype: api_retry`.
+  - With part of a block received and none finished, it retries with `stream: false`. The retry reaches stdout only as `assistant` lines and `result`, with no stream events, tool calls included.
+  - With a block finished, it keeps the finished blocks, drops a half-built tool call, and asks the model to continue with a synthetic user message ("Your response above was cut off mid-stream…"). Its `result` holds only the continuation's text.
+  - Every abandoned attempt ends in a `message_stop` with no `message_delta` before it.
+  - Runner 0.2.1 follows only the first repair. It fails a continuation that dropped a tool call (`toolsWithoutToolUse`), misses tool calls from a non-streaming retry until its deadline, and gives `onText` text that the answer doesn't hold.
+- **Runner:** 0.2.2 reads a `message_stop` with no `message_delta` as an abandoned attempt. It follows a retry from the start and calls `onTextRetracted`, and stops with `replyRepairedAfterOverload` on a continuation or on a retry without streaming that calls tools. https://github.com/enspyrco/claude_code_runner/pull/9.
+- **Unchecked:** the real API's mid-stream error, other versions, a second overload during the repair.
 - **Raw.**
 
 ## Never run
