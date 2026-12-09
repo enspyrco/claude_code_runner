@@ -1,0 +1,4 @@
+STDERR error: option '--effort <level>' argument 'ultra' is invalid. It must be one of: low, medium, high, xhigh, max
+
+WROTE 2 ms
+EXIT 1

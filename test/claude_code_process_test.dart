@@ -1150,6 +1150,8 @@ void main() {
     }
     expect(args, isNot(contains('--bare')));
     expect(args, isNot(contains('--resume')));
+    // With no effort, the model's own default.
+    expect(args, isNot(contains('--effort')));
     expect(args[args.indexOf('--setting-sources') + 1], '');
     expect(args[args.indexOf('--model') + 1], 'claude-haiku-5-5');
     expect(args, isNot(contains('You are Cam.')));
@@ -1413,6 +1415,42 @@ void main() {
       ),
     );
     expect(folders.single.existsSync(), isFalse);
+  });
+
+  test('starts claude with the setup\'s effort', () async {
+    for (final effort in ClaudeCodeEffort.values) {
+      final (ended, _) = await fake.ask(
+        fake.script([init([]), result('ok')]),
+        effort: effort,
+      );
+      expect(answered(ended).text, 'ok');
+      final args = fake.noted('args').split('\x00')..removeLast();
+      expect(args[args.indexOf('--effort') + 1], effort.name);
+      expect(args.where((a) => a == '--effort'), hasLength(1));
+    }
+    expect(ClaudeCodeEffort.values.map((e) => e.name), [
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+  });
+
+  test('a setup with another effort is another setup', () {
+    expect(
+      setup(effort: ClaudeCodeEffort.low),
+      setup(effort: ClaudeCodeEffort.low),
+    );
+    expect(
+      setup(effort: ClaudeCodeEffort.low).hashCode,
+      setup(effort: ClaudeCodeEffort.low).hashCode,
+    );
+    expect(
+      setup(effort: ClaudeCodeEffort.low),
+      isNot(setup(effort: ClaudeCodeEffort.max)),
+    );
+    expect(setup(), isNot(setup(effort: ClaudeCodeEffort.medium)));
   });
 
   test('a claude whose setup fails after it started is ended, not left '

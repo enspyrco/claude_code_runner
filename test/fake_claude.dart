@@ -468,6 +468,7 @@ done
     UserMessage? question,
     String systemPrompt = 'You are Cam.',
     List<OfferedTool> tools = const [],
+    ClaudeCodeEffort? effort,
     Duration deadline = const Duration(seconds: 10),
     List<String>? log,
     ClaudeCodeFlags flags = ClaudeCodeFlags.everyFlag,
@@ -475,7 +476,7 @@ done
     Duration rateLimitWait = const Duration(milliseconds: 200),
   }) async {
     final started = await WaitingClaude.start(
-      setup(systemPrompt: systemPrompt, tools: tools),
+      setup(systemPrompt: systemPrompt, tools: tools, effort: effort),
       launcher(
         claude,
         log: log,
@@ -510,11 +511,13 @@ ClaudeCodeSetup setup({
   String systemPrompt = 'You are Cam.',
   List<OfferedTool> tools = const [],
   ClaudeModel? model,
+  ClaudeCodeEffort? effort,
 }) => ClaudeCodeSetup(
   signIn: token,
   model: model ?? haiku,
   systemPrompt: systemPrompt,
   tools: tools,
+  effort: effort,
 );
 
 /// Whether the process [pid] still runs.

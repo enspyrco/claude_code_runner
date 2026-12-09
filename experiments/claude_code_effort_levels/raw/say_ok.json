@@ -1,0 +1,15 @@
+{
+  "system": "You are an agent.",
+  "model": "claude-haiku-5-5",
+  "tools": [],
+  "transcript": [],
+  "stdin": [
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [{"type": "text", "text": "Say ok."}]
+      }
+    }
+  ]
+}
