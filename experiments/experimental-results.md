@@ -526,6 +526,20 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 - **Unchecked:** what the real API does with each level; other models and versions.
 - **Raw.**
 
+### 44. claude_code_api_error_lines
+- **9 Dec. Stand-in API failing every request in twelve ways (eleven HTTP errors and in-stream ones, plus `max_tokens`), and once with `max_tokens`, 2.1.332, through `replay_scenario`; each output then fed to the runner through `FakeClaude`. [Folder](claude_code_api_error_lines/).**
+- **Question:** when retries don't fix an API failure, does Claude Code say what failed in fields the runner could type, rather than only in words?
+- **Result:**
+  - Every failure ends in a synthetic `assistant` line (`model: "<synthetic>"`, `is_api_error_message: true`) and a `result` with `is_error: true`. The assistant line carries `error`, `api_error_status`, `api_error_type` and sometimes `api_error`. The `result` repeats all of them except `error`.
+  - `error` is Claude Code's own coarse category, 13 values, and doesn't follow the API's type: a 529 overload is `server_error`, a 403 is `authentication_failed`, a plain 400 is `unknown`. Only `error` tells `billing_error` apart from another 400.
+  - `api_error` is the documented typed kind (41 values in the binary's SDK schema, "treat an unknown value as absent"). Plain HTTP failures have none; `max_output_tokens` does.
+  - With default retries, a 529 surfaces after 11 requests and 173 s; the backoff is capped at about 35 s.
+  - A reply cut by `max_tokens` is continued with a synthetic "Output token limit hit. Resume directly…" message, up to three times. When the continuation finishes, Claude Code's `result` holds only the continuation, and the cut text is lost.
+  - Runner 0.2.3 gives every failure `claudeCodeError`. A finished `max_tokens` continuation is `Answered` with the second part only, while `onText` got both parts and no retraction.
+- **Runner:** nothing yet.
+- **Unchecked:** the real API's bodies, connection failures, `api_error_code`, other versions.
+- **Raw.**
+
 ## Never run
 
 - Searching the 2.1.326 binary for runtime feature flags that could change how `shouldQuery` behaves under a pinned version.
