@@ -574,6 +574,10 @@ final class _Conversation {
   /// The limits Claude Code's own message said the seat was refused under.
   RateLimits? _limitReached;
 
+  /// Claude Code's own message for an API failure, since the model's last
+  /// message began.
+  ApiErrorReported? _apiError;
+
   /// A proposal made, waiting for the rate limits before the run ends.
   ToolsProposed? _proposal;
   Timer? _waiting;
@@ -804,11 +808,20 @@ final class _Conversation {
             limits,
           _ => _limitReached,
         };
-        if (refusedUnder != null) {
-          _settle(Refused(rateLimits: refusedUnder, why: 'claude: $why'));
-        } else {
-          _settle(_failed(FailureReason.claudeCodeError, 'claude: $why'));
-        }
+        _settle(switch ((refusedUnder, _apiError)) {
+          (final limits?, _) => Refused(
+            rateLimits: limits,
+            why: 'claude: $why',
+          ),
+          (_, final api?) => ApiFailed(
+            category: api.category,
+            cause: api.cause,
+            status: api.status,
+            why: 'claude: $why',
+            asked: _asked,
+          ),
+          _ => _failed(FailureReason.claudeCodeError, 'claude: $why'),
+        });
       case Notice():
         break;
       case RateLimited(:final rateLimits):
@@ -816,6 +829,10 @@ final class _Conversation {
         if (_proposal != null) _endProposal();
       case UsageLimitReached(:final rateLimits):
         _limitReached = rateLimits;
+      // Some API failures are raised before any request is sent, so this
+      // one is no sign the model was asked.
+      case final ApiErrorReported api:
+        _apiError = api;
       case final event when _proposal != null:
         _readAfterProposal(event);
       case _ when claude.initTools == null:
@@ -871,6 +888,7 @@ final class _Conversation {
         _stopSaid = false;
         _blockFinished = false;
         _retrying = false;
+        _apiError = null;
       case TextArriving(:final text):
         _text.write(text);
         onText(text);
@@ -964,6 +982,7 @@ final class _Conversation {
           Notice() ||
           RateLimited() ||
           UsageLimitReached() ||
+          ApiErrorReported() ||
           AssistantSpoke() ||
           Other():
         break;
