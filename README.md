@@ -47,6 +47,8 @@ Future<void> main() async {
       print('wants to call ${calls.map((c) => c.name)}');
     case Refused(:final rateLimits):
       print('seat over its limit until ${rateLimits.resetsAt}');
+    case ApiFailed(:final kind, :final why):
+      print('the API failed (${kind.name}): $why');
     case Failed(:final why):
       print('failed: $why');
     case DeadlineHit(:final deadline):
@@ -165,3 +167,27 @@ The order on a plain answer was measured in
 [experiment 39](https://github.com/enspyrco/claude_code_runner/tree/main/experiments/claude_code_additions_on_a_seat),
 and the order on a tool step and a refusal's events in
 [experiment 40](https://github.com/enspyrco/claude_code_runner/tree/main/experiments/rate_limit_event_on_tool_steps_and_refusals).
+
+## When the API fails
+
+Claude Code retries a failing API call itself: an overload with its default
+retries takes about three minutes and 11 requests to give up. When it does,
+it prints a message of its own and an error, and the run is `ApiFailed`:
+
+- `category`: Claude Code's broad category, such as `rateLimit` or
+  `billingError`. It doesn't follow the HTTP error: a 529 overload comes as
+  `serverError`, a 403 as `authenticationFailed`.
+- `cause`: the specific cause, one of 41 that Claude Code's SDK schema lists,
+  such as `maxOutputTokens` or `connectionFailed`. Null for a plain HTTP
+  error, and for a cause this version of the runner doesn't know.
+- `status`: the HTTP status, when there was one.
+- `kind`: what sending the same conversation again can expect. `temporary`
+  may work later; `setup` won't until something outside the conversation
+  changes, such as the sign-in, billing or model; `conversation` won't
+  until the conversation changes. How long to wait, and whether to try
+  again, is yours to decide.
+
+A deadline shorter than Claude Code's retries ends the run as `DeadlineHit`
+first. Every case was recorded in
+[experiment 44](https://github.com/enspyrco/claude_code_runner/tree/main/experiments/claude_code_api_error_lines),
+and the tests replay each recording through the runner.

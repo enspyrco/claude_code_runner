@@ -96,6 +96,21 @@ sealed class ClaudeEvent {
         'api_error_params': {'rate_limit_info': final Object? info},
       } =>
         UsageLimitReached(_rateLimits(info)),
+      // Its message for any other API failure its retries did not fix.
+      {'type': 'assistant', 'is_api_error_message': true} => ApiErrorReported(
+        category: ApiErrorCategory.parse(switch (json) {
+          {'error': final String category} => category,
+          _ => null,
+        }),
+        cause: switch (json) {
+          {'api_error': final String cause} => ApiErrorCause.parse(cause),
+          _ => null,
+        },
+        status: switch (json) {
+          {'api_error_status': final int status} => status,
+          _ => null,
+        },
+      ),
       {'type': 'assistant', 'message': {'content': final List<Object?> blocks}}
           when blocks.any(
             (b) => switch (b) {
@@ -389,6 +404,20 @@ final class Unanswered extends ClaudeEvent {
 final class UsageLimitReached extends ClaudeEvent {
   const UsageLimitReached(this.rateLimits);
   final RateLimits rateLimits;
+}
+
+/// Claude Code's own message for an API failure, from model `<synthetic>`:
+/// its [category], [cause] and HTTP [status]. Not a model turn. It ends the
+/// run when a result that is an error follows it.
+final class ApiErrorReported extends ClaudeEvent {
+  const ApiErrorReported({
+    required this.category,
+    required this.cause,
+    required this.status,
+  });
+  final ApiErrorCategory category;
+  final ApiErrorCause? cause;
+  final int? status;
 }
 
 /// A line that is not a JSON object.

@@ -3,7 +3,7 @@ description: >-
   Runs Claude Code (`claude -p`) as a model you call, not an agent: every
   built-in tool off, earlier turns planted exactly as given, tool calls
   returned instead of run, and a typed result with usage and rate limits.
-version: 0.2.3
+version: 0.3.0
 repository: https://github.com/enspyrco/claude_code_runner
 topics:
   - claude

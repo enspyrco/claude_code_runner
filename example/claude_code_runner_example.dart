@@ -35,6 +35,8 @@ Future<void> main() async {
       print('wants to call ${calls.map((c) => c.name)}');
     case Refused(:final rateLimits):
       print('seat over its limit until ${rateLimits.resetsAt}');
+    case ApiFailed(:final kind, :final why):
+      print('the API failed (${kind.name}): $why');
     case Failed(:final why):
       print('failed: $why');
     case DeadlineHit(:final deadline):

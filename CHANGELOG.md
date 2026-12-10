@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0
+
+- A run whose API call fails in a way Claude Code's retries don't fix is
+  the new `ApiFailed`, where 0.2.3 gave `Failed(claudeCodeError)` with only
+  Claude Code's text. It carries Claude Code's `category` (its `error`, an
+  `ApiErrorCategory`), the specific `cause` (its `api_error`, an
+  `ApiErrorCause` of the 41 its 2.1.332 schema lists, or null), the HTTP
+  `status`, the text as `why`, and `asked`. Its `kind`, an
+  `ApiFailureKind`, says whether the same conversation may work later
+  (`temporary`), needs a change outside it (`setup`), or needs a change to
+  it (`conversation`). Experiment 44 recorded the lines; the tests replay
+  each one.
+- `RunResult` has a new subtype, so a `switch` over every result needs a
+  case for it.
+- Claude Code's message for an API failure is no longer read as the model
+  speaking. Claude Code documents some failures as raised before any
+  request is sent, so one printed while messages are appended fails the
+  run with `asked` false, and doesn't raise the `askedBeforeEveryMessage`
+  alarm.
+- `FailureReason.claudeCodeError` remains for an error result with no such
+  message.
+
 ## 0.2.3
 
 - `ClaudeCodeSetup.effort` starts `claude` with `--effort`: a
