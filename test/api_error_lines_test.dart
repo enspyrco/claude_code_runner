@@ -68,13 +68,26 @@ void main() {
           .conversation,
         ),
         'billing': (ApiErrorCategory.billingError, null, 400, .setup),
-        'max-tokens': (
-          ApiErrorCategory.maxOutputTokens,
-          ApiErrorCause.maxOutputTokens,
-          null,
-          .conversation,
-        ),
       };
+
+  // Claude Code continues a reply cut by max_tokens with a message of its
+  // own; the runner ends the run at the cut, so neither the continuation
+  // nor the error after the last one is reached.
+  for (final name in ['once-max-tokens', 'max-tokens']) {
+    test('$name ends Answered at the cut, with only the text given', () async {
+      final (ended, reported) = await fake.ask(
+        fake.script([init([]), ...recorded(name)]),
+      );
+      expect(
+        ended.result,
+        isA<Answered>()
+            .having((a) => a.text, 'text', 'CUT SHORT')
+            .having((a) => a.stop, 'stop', AnswerStop.cutOff)
+            .having((a) => a.kept, 'kept', isNull),
+      );
+      expect(reported, ['CUT SHORT']);
+    });
+  }
 
   for (final MapEntry(key: name, value: (category, cause, status, kind))
       in cases.entries) {

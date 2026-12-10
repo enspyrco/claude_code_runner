@@ -940,6 +940,20 @@ final class _Conversation {
         onTextRetracted();
       case MessageStopped() when _calls.isNotEmpty:
         _propose();
+      // Claude Code would ask the model to continue with a message of its
+      // own, and its result would hold only the continuation.
+      case MessageStopped()
+          when _stopReason?.reason == StopReason.maxTokens ||
+              _stopReason?.reason == StopReason.contextWindowExceeded:
+        claude.kill();
+        _settle(
+          Answered(
+            text: '$_text',
+            usage: ClaudeEvent.streamUsage(_startUsage, _output, _thinking),
+            stop: AnswerStop.cutOff,
+            rateLimits: _rateLimits,
+          ),
+        );
       case MessageStopped():
         break;
       case Replied(:final text, :final usage, :final stop):

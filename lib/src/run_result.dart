@@ -88,7 +88,8 @@ enum AnswerStop {
   /// The model finished its turn.
   finished,
 
-  /// A token limit or a full context stopped it partway.
+  /// A token limit or a full context stopped it partway. The run ends at
+  /// the cut, before Claude Code asks the model to continue.
   cutOff,
 }
 
