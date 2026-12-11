@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1
+
+- A reply that stops for `max_tokens` or a full context window ends the run
+  there, as `Answered` with `stop: AnswerStop.cutOff` and the text the
+  model gave. Claude Code would otherwise ask the model to continue, with a
+  user message of its own, and its result would hold only the
+  continuation: 0.3.0 gave that continuation as a finished answer, though
+  `onText` had been given both parts, and a kept `claude`'s history held a
+  message `held` did not. Experiment 44's `once-max-tokens` and
+  `max-tokens` recordings now end `Answered` with the cut text, where they
+  ended `Answered` with only "done" and `ApiFailed(maxOutputTokens)`.
+
 ## 0.3.0
 
 - A run whose API call fails in a way Claude Code's retries don't fix is
