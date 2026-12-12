@@ -552,6 +552,20 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 - **Unchecked:** the other failures raised before a request (gateway sign-in, stored login refused), other versions.
 - **Raw.**
 
+46 is claude_code_driver's (the VisionFive 2 startup timings).
+
+### 47. sdk_reference_recording
+- **12 Dec. The TypeScript Agent SDK 0.3.346 and runner 0.3.1, each asking one question with one tool through a recording `claude` (2.1.332), against the stand-in API. [Folder](sdk_reference_recording/).**
+- **Question:** how does Anthropic's own client drive Claude Code, line for line, beside the runner?
+- **Result:**
+  - The SDK starts `claude` with 8 arguments (no `-p`, no MCP config, no system prompt flag) and puts the system prompt and its MCP servers' whole tool lists in one `initialize` control request. So `claude` never runs an MCP handshake with it; under the runner it runs `initialize`, `notifications/initialized` and `tools/list`, and the runner asks `mcp_status` twice.
+  - The SDK answers `can_use_tool` with `{"behavior":"allow","updatedInput","toolUseID"}`.
+  - Its defaults add `/api/hello`, a session-title request that sends the question to the model, and `DeferredToolPlaceholder`; the runner's environment takes all three away.
+  - The main request is otherwise the same, except the billing entrypoint (`sdk-ts` against `sdk-cli`) and the tokens-left line, which only the runner's request has.
+- **Runner:** nothing yet. Starting with an `initialize` request carrying the tool list could replace the MCP handshake and the `mcp_status` polling.
+- **Unchecked:** why the SDK's request lacks the tokens-left line; other versions.
+- **Raw.**
+
 ## Never run
 
 - Searching the 2.1.326 binary for runtime feature flags that could change how `shouldQuery` behaves under a pinned version.

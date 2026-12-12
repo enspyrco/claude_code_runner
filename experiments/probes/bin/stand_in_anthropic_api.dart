@@ -71,11 +71,17 @@ Future<void> main(List<String> args) async {
       await _failWithOverload(req.response, overload, tool);
       continue;
     }
-    n++;
+    // A request that offers no tools is one Claude Code makes on the side,
+    // such as for a session title: it is answered "done" and not counted.
+    final offersTools = switch (jsonDecode(body)) {
+      {'tools': [_, ...]} => true,
+      _ => false,
+    };
+    if (offersTools) n++;
+    final proposes = offersTools && plan.proposesOn(n);
     // Claude Code retries a failed stream as one request with `stream: false`,
     // which takes the whole message as JSON.
     if (jsonDecode(body) case {'stream': false}) {
-      final proposes = plan.proposesOn(n);
       req.response
         ..headers.contentType = ContentType.json
         ..write(
@@ -119,7 +125,7 @@ Future<void> main(List<String> args) async {
         'usage': {'input_tokens': 10, 'output_tokens': 1},
       },
     });
-    if (plan.proposesOn(n)) {
+    if (proposes) {
       event('content_block_start', {
         'index': 0,
         'content_block': {'type': 'text', 'text': ''},
