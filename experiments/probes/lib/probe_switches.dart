@@ -20,7 +20,10 @@ enum ProbeSwitch {
   noToolSearch('NOSEARCH'),
 
   /// Pad each tool answer to a few thousand tokens.
-  big('BIG');
+  big('BIG'),
+
+  /// Give claude no credential and no API address: nobody is signed in.
+  signedOut('SIGNED_OUT');
 
   const ProbeSwitch(this.variable);
 

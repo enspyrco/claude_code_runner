@@ -18,9 +18,12 @@ void main() {
   /// prints them: the model's stream, Claude Code's retries, its messages
   /// and its result. The replay's own `WROTE` and `EXIT` lines are not
   /// JSON, and are left out.
-  List<String> recorded(String name) => [
+  List<String> recorded(
+    String name, {
+    String experiment = 'claude_code_api_error_lines',
+  }) => [
     for (final line in File(
-      'experiments/claude_code_api_error_lines/raw/$name.out.jsonl',
+      'experiments/$experiment/raw/$name.out.jsonl',
     ).readAsLinesSync().skipWhile((l) => !l.contains('"subtype":"init"')))
       if (line.startsWith('{'))
         if (jsonDecode(line)
@@ -136,6 +139,45 @@ void main() {
           .having((f) => f.category, 'category', ApiErrorCategory.overloaded)
           .having((f) => f.kind, 'kind', ApiFailureKind.temporary),
     );
+  });
+
+  // Claude Code checks the sign-in only when the model is asked: the
+  // planted message is acknowledged as usual, and the failure follows the
+  // question, with no status, since no request was sent.
+  test('signed out, planted messages are acknowledged and the question '
+      'fails, asked, with no status', () async {
+    final lines = recorded(
+      'planted',
+      experiment: 'claude_code_signed_out_lines',
+    );
+    final log = <String>[];
+    final (ended, _) = await fake.ask(
+      fake.script([
+        init([]),
+        // The recording's acknowledgement of the planted message is the
+        // fake's own; the rest answers the question.
+        ...lines.skipWhile((l) => !l.contains('"is_api_error_message"')),
+      ]),
+      planted: [UserMessage.text('a'), AssistantMessage.text('b')],
+      question: UserMessage.text('c'),
+      log: log,
+    );
+    expect(lines.first, contains('"num_turns":0'));
+    expect(
+      ended.result,
+      isA<ApiFailed>()
+          .having((f) => f.asked, 'asked', isTrue)
+          .having(
+            (f) => f.category,
+            'category',
+            ApiErrorCategory.authenticationFailed,
+          )
+          .having((f) => f.cause, 'cause', isNull)
+          .having((f) => f.status, 'status', isNull)
+          .having((f) => f.kind, 'kind', ApiFailureKind.setup)
+          .having((f) => f.why, 'why', contains('Not logged in')),
+    );
+    expect(log, isNot(anyElement(contains('ALARM'))));
   });
 
   test('an API failure while messages are appended is not an alarm, and '

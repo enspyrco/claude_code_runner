@@ -532,12 +532,23 @@ An experiment whose code or raw output survived has a folder here. The folder ho
 - **Result:**
   - Every failure ends in a synthetic `assistant` line (`model: "<synthetic>"`, `is_api_error_message: true`) and a `result` with `is_error: true`. The assistant line carries `error`, `api_error_status`, `api_error_type` and sometimes `api_error`. The `result` repeats all of them except `error`.
   - `error` is Claude Code's own coarse category, 13 values, and doesn't follow the API's type: a 529 overload is `server_error`, a 403 is `authentication_failed`, a plain 400 is `unknown`. Only `error` tells `billing_error` apart from another 400.
-  - `api_error` is the documented typed kind (41 values in the binary's SDK schema, "treat an unknown value as absent"). Plain HTTP failures have none; `max_output_tokens` does.
+  - `api_error` is the typed kind, described in the binary's SDK schema but marked `@internal` (41 values, "treat an unknown value as absent"). Plain HTTP failures have none; `max_output_tokens` does.
   - With default retries, a 529 surfaces after 11 requests and 173 s; the backoff is capped at about 35 s.
   - A reply cut by `max_tokens` is continued with a synthetic "Output token limit hit. Resume directly…" message, up to three times. When the continuation finishes, Claude Code's `result` holds only the continuation, and the cut text is lost.
   - Runner 0.2.3 gives every failure `claudeCodeError`. A finished `max_tokens` continuation is `Answered` with the second part only, while `onText` got both parts and no retraction.
-- **Runner:** nothing yet.
+- **Runner:** `ApiFailed` (0.3.0), with Claude Code's category, cause and status, and a `kind`. https://github.com/enspyrco/claude_code_runner/pull/12. A `max_tokens` cut ends the run as `Answered` with `AnswerStop.cutOff` (0.3.1). https://github.com/enspyrco/claude_code_runner/pull/13.
 - **Unchecked:** the real API's bodies, connection failures, `api_error_code`, other versions.
+- **Raw.**
+
+### 45. claude_code_signed_out_lines
+- **12 Dec. No credential at all, 2.1.332: a plain `claude -p`, and the runner's planted lines through `replay_scenario` with `SIGNED_OUT=1 STEP=1`; the second output then fed to the runner through `FakeClaude`. [Folder](claude_code_signed_out_lines/).**
+- **Question:** does a signed-out Claude Code print its API failure line while messages are appended, before the model is asked, as runner 0.3.0 assumed?
+- **Result:**
+  - No. A `shouldQuery: false` message is acknowledged as usual; the failure comes only after the question.
+  - The line is `error: "authentication_failed"`, "Not logged in · Please run /login", with no `api_error` and no status. The `result` has `is_error: true` and `subtype: "success"`.
+  - Runner 0.3.1 gives `ApiFailed(authenticationFailed, asked: true)`, kind `setup`, and no alarm.
+- **Runner:** a replay test of the recording. Its `asked: false` path for a failure line before the question still has no recording behind it.
+- **Unchecked:** the other failures raised before a request (gateway sign-in, stored login refused), other versions.
 - **Raw.**
 
 ## Never run
