@@ -331,6 +331,7 @@ An experiment whose code or raw output survived has a folder here. The folder ho
   - **Written all at once (`e2b`):** the user turns were queued and merged at the end.
   - **Each line written only after the previous one is acknowledged (`se2`, `se2b`):** the order is right.
   - An acknowledgement is a `result` with `subtype: success`, `num_turns: 0`, `duration_api_ms: 0` and `modelUsage: {}`.
+  - 12 Dec: the flag is now declared in the Agent SDK's public types (`SDKUserMessage.shouldQuery` in `@anthropic-ai/claude-agent-sdk` 0.3.346, not marked internal): "appended to the transcript without triggering an assistant turn. It will be merged into the next user message that does query." That merge is what `e2` and `e2b` show (in `e2`, "Fetch…" joined the last `tool_result` message). Waiting for each acknowledgement, as `se2` does, commits each line first, so there is nothing left to merge.
 - **Driver:** lockstep writing in https://github.com/intersyntactic/claude_code_driver/pull/27. An alarm if claude asks the model early, in https://github.com/intersyntactic/claude_code_driver/pull/28. Also the contract test.
 - **Raw.**
 

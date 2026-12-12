@@ -853,8 +853,9 @@ final class _Conversation {
       case _ when !_asked:
         // Anything else before the last message means Claude Code asked the
         // model about a message that was only to be appended: a request
-        // the caller did not make. `shouldQuery` is undocumented, so every
-        // run checks it held.
+        // the caller did not make. The Agent SDK's types declare
+        // `shouldQuery` but promise nothing about it, so every run checks it
+        // held.
         _asked = true;
         const why =
             'claude code asked the model before every message was '
