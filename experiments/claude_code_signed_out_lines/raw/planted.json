@@ -1,0 +1,11 @@
+{
+  "system": "You are an agent. Use the tools. Never guess.",
+  "model": "claude-haiku-5-5",
+  "tools": [],
+  "transcript": [],
+  "stdin": [
+    {"type": "user", "shouldQuery": false, "message": {"role": "user", "content": [{"type": "text", "text": "Remember the word kumquat."}]}},
+    {"type": "assistant", "message": {"id": "msg_turn_1", "role": "assistant", "content": [{"type": "text", "text": "Remembered."}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "What was the word?"}]}}
+  ]
+}

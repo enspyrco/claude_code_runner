@@ -17,8 +17,8 @@ import 'package:claude_code_runner_probes/stand_in_mcp_server.dart';
 /// "stdin": [line objects]}`.
 ///
 /// Environment: PORT sends claude to a stand-in API on that port, otherwise
-/// the real one with the setup token in T. WORK is a fixed working folder
-/// shared by every run. PASS_ENV=A,B copies those variables to claude.
+/// the real one with the setup token in T; SIGNED_OUT=1 gives it neither.
+/// WORK is a fixed working folder shared by every run. PASS_ENV=A,B copies those variables to claude.
 /// EFFORT is passed to claude as `--effort`.
 /// DEADLINE_SECONDS (default 300) kills claude if the run hasn't ended by
 /// then, and writes `DEADLINE` to `<out.jsonl>`. MCP_CONFIG replaces the `--mcp-config` JSON; its server must still be
@@ -105,7 +105,9 @@ Future<void> main(List<String> args) async {
       'DISABLE_AUTO_COMPACT': '1',
       'ENABLE_TOOL_SEARCH': 'false',
       for (final name in (env['PASS_ENV'] ?? '').split(',')) name: ?env[name],
-      if (port != null) ...{
+      if (ProbeSwitch.signedOut.isOn)
+        ...{}
+      else if (port != null) ...{
         'ANTHROPIC_BASE_URL': 'http://127.0.0.1:$port',
         'ANTHROPIC_API_KEY': 'sk-fake',
       } else
